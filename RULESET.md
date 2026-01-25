@@ -3,6 +3,7 @@
 ## 1. Safety-First Mindset
 - Assume any AI response can be biased or mistaken; always validate outputs before acting.
 - Never use the CLI or API to generate content that violates Venice.ai’s Acceptable Use (unlawful, defamatory, violent, or privacy-violating), U.S. export controls, or emerging AI regulations such as the EU AI Act. Document any high-risk content patterns encountered.
+- Treat any request that could be harmful, coercive, or exploitative as out-of-policy and stop the run before continuing.
 - Lock down secrets: CLI configuration should default to `~/.config/venice-cli/config.toml` and honor environment-only credentials (e.g., `VENICE_API_KEY`). Never hardcode tokens in scripts or logs.
 
 ## 2. CLI Stewardship

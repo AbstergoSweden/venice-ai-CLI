@@ -59,8 +59,8 @@ fn stream_tool_loop_executes_tools() {
         ]
     });
 
-    let first_body = format!("data: {}\n\ndata: [DONE]\n\n", first.to_string());
-    let second_body = format!("data: {}\n\ndata: [DONE]\n\n", second.to_string());
+    let first_body = format!("data: {}\n\ndata: [DONE]\n\n", first);
+    let second_body = format!("data: {}\n\ndata: [DONE]\n\n", second);
 
     let responses = Arc::new(Mutex::new(vec![
         ResponseTemplate::new(200).set_body_string(first_body),

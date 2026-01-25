@@ -17,7 +17,7 @@ fn repl_slash_commands_work() {
         .env("VENICE_DATA_DIR", &data_dir)
         .env("VENICE_API_KEY", "dummy")
         .arg("repl")
-        .arg("--fresh") 
+        .arg("--fresh")
         .write_stdin("/tools on\n/init\n/exit\n");
 
     cmd.assert()
@@ -34,7 +34,7 @@ fn repl_persists_messages_to_cache() {
     let data_dir = temp.path().join("data");
     fs::create_dir_all(&config_dir).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
-    
+
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_venice"));
     cmd.env("VENICE_CONFIG_DIR", &config_dir)
         .env("VENICE_DATA_DIR", &data_dir)
@@ -51,11 +51,15 @@ fn repl_persists_messages_to_cache() {
     let db_path = data_dir.join("cache.db");
 
     assert!(db_path.exists(), "cache.db should exist at {:?}", db_path);
-    
+
     let conn = Connection::open(db_path).unwrap();
     let count: i64 = conn
         .query_row("SELECT count(*) FROM conversations", [], |row| row.get(0))
         .unwrap();
-    
-    assert!(count >= 1, "Expected at least 1 conversation in DB, found {}", count);
+
+    assert!(
+        count >= 1,
+        "Expected at least 1 conversation in DB, found {}",
+        count
+    );
 }

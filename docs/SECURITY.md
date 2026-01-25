@@ -8,3 +8,5 @@ This CLI supports tool calling. By default:
 
 `http_get` is gated by the tool policy allowlist and will refuse to run unless explicitly enabled.
 If you enable exec tools, use a tight allowlist and treat tool inputs as untrusted data.
+
+Security contact: 2-craze-headmen@icloud.com (Faye Hakansdotter).

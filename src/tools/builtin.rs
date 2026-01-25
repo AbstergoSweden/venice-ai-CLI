@@ -277,19 +277,43 @@ mod tests {
         ];
 
         // Exact match
-        assert!(is_url_allowed("example.com", "http://example.com/foo", &allowlist));
+        assert!(is_url_allowed(
+            "example.com",
+            "http://example.com/foo",
+            &allowlist
+        ));
         // Subdomain match
-        assert!(is_url_allowed("api.trusted.com", "http://api.trusted.com/v1", &allowlist));
+        assert!(is_url_allowed(
+            "api.trusted.com",
+            "http://api.trusted.com/v1",
+            &allowlist
+        ));
         // Prefix match
-        assert!(is_url_allowed("secure.site", "https://secure.site/data", &allowlist));
+        assert!(is_url_allowed(
+            "secure.site",
+            "https://secure.site/data",
+            &allowlist
+        ));
         // Wildcard match for root (user usually expects this)
-        assert!(is_url_allowed("trusted.com", "http://trusted.com", &allowlist));
+        assert!(is_url_allowed(
+            "trusted.com",
+            "http://trusted.com",
+            &allowlist
+        ));
 
         // Failures
         assert!(!is_url_allowed("evil.com", "http://evil.com", &allowlist));
-        assert!(!is_url_allowed("eviltrusted.com", "http://eviltrusted.com", &allowlist)); // Boundary check
-        assert!(!is_url_allowed("insecure.site", "http://insecure.site", &allowlist));
-        }
+        assert!(!is_url_allowed(
+            "eviltrusted.com",
+            "http://eviltrusted.com",
+            &allowlist
+        )); // Boundary check
+        assert!(!is_url_allowed(
+            "insecure.site",
+            "http://insecure.site",
+            &allowlist
+        ));
+    }
 
     #[tokio::test]
     async fn test_http_get_policy() {
@@ -325,7 +349,10 @@ mod tests {
         };
         let res = http_get(&policy_enabled_blocked, args.clone()).await;
         assert!(res.is_err());
-        assert_eq!(res.unwrap_err().to_string(), "http_get blocked by allowlist");
+        assert_eq!(
+            res.unwrap_err().to_string(),
+            "http_get blocked by allowlist"
+        );
 
         // Case 3: Enabled and allowed
         // We need to allow the specific IP/port of the mock server

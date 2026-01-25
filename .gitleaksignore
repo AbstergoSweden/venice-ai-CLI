@@ -1,0 +1,3 @@
+# Allowlisted upstream swagger example JWTs (non-secret sample tokens)
+1dbc83ff62c74cd32daf1bfda239d575d198e2e9:venice_api-swagger.yaml:jwt:3726
+1dbc83ff62c74cd32daf1bfda239d575d198e2e9:venice_api-swagger.yaml:jwt:3813

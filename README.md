@@ -2,6 +2,10 @@
 
 ![Banner](README_banner.png)
 
+**Project name:** VENICE CLI (Rust)  
+**Maintainer:** Faye Hakansdotter  
+**Contact:** 2-craze-headmen@icloud.com
+
 A **ship-ready** Rust CLI for **Venice.ai**: chat completions (streaming), **tools/function calling**, characters, and **local chat caching**, with automatic model syncing.
 
 > Venice is OpenAI-compatible, with Venice-specific features under `venice_parameters` and support for tool calls/functions.  
@@ -76,6 +80,14 @@ cargo test
 # Run linter
 cargo clippy -- -D warnings
 ```
+
+## Governance & Policies
+
+- `AGENTS.md` — contributor and agent workflow rules.
+- `RULESET.md` — safety, privacy, and operational best practices.
+- `LEGAL.md` — compliance references and legal guardrails.
+- `APP_TOS.md` — Venice CLI terms of service for CLI usage.
+- `MIGRATION.md` — migration guidance for breaking changes.
 
 ## License
 

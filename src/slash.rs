@@ -24,7 +24,10 @@ pub fn parse(line: &str) -> Slash {
         "/system_prompt" => Slash::SystemPrompt(parts.collect::<Vec<_>>().join(" ")),
         "/character" => match parts.next().unwrap_or("") {
             "list" => Slash::CharacterList,
-            "use" => Slash::CharacterUse(parts.next().unwrap_or("").to_string()),
+            "use" => match parts.next() {
+                Some(slug) => Slash::CharacterUse(slug.to_string()),
+                None => Slash::Unknown("/character use".to_string()),
+            },
             "clear" => Slash::CharacterClear,
             other => Slash::Unknown(format!("/character {other}")),
         },
@@ -38,5 +41,23 @@ pub fn parse(line: &str) -> Slash {
             other => Slash::Unknown(format!("/tools {other}")),
         },
         other => Slash::Unknown(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_character_use_requires_slug() {
+        match parse("/character use") {
+            Slash::Unknown(_) => {}
+            other => panic!("expected Unknown, got {:?}", other),
+        }
+
+        match parse("/character use alice") {
+            Slash::CharacterUse(slug) => assert_eq!(slug, "alice"),
+            other => panic!("expected CharacterUse, got {:?}", other),
+        }
     }
 }

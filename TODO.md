@@ -8,7 +8,7 @@
 
 ## Medium priority
 
-- Validate `/character use` input (empty slug) and provide friendlier errors.
+- [x] Validate `/character use` input (empty slug) and provide friendlier errors.
 - Clarify `--fresh` REPL semantics (docs + behavior) and add a regression test.
 - Add cache staleness policy for characters (TTL + refresh) or document why it’s always live.
 
