@@ -23,7 +23,9 @@ pub async fn models_refresh(
 }
 
 pub async fn models_list(client: &VeniceClient, cache: &mut Cache, cfg: &Config) -> Result<()> {
-    models_refresh(client, cache, cfg, false).await?;
+    if let Err(err) = models_refresh(client, cache, cfg, false).await {
+        eprintln!("models refresh failed: {err}; using cached data");
+    }
     let (fetched_at, models) = cache.models_get()?;
     println!("Fetched at: {}", fetched_at);
     if let Some(arr) = models.as_array() {

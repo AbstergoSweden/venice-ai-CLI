@@ -6,6 +6,8 @@ use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::time::Duration;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,6 +101,9 @@ pub struct ToolCallFunction {
     pub arguments: String,
 }
 
+const TOOL_EXEC_TIMEOUT: Duration = Duration::from_secs(30);
+const TOOL_RESULT_MAX_BYTES: usize = 32 * 1024;
+
 /// Creates (or continues) a local conversation and runs a chat completion, optionally looping through tool calls.
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_one_shot(
@@ -121,6 +126,11 @@ pub async fn chat_one_shot(
 
     if let Some(c) = cache.as_ref() {
         c.ensure_schema()?;
+        if convo_id.is_some() && c.convo_get(convo)?.is_none() {
+            eprintln!(
+                "conversation not found; creating new conversation with provided id"
+            );
+        }
         let params = build_venice_parameters(cfg);
         c.convo_upsert_meta(
             convo,
@@ -207,18 +217,10 @@ pub async fn chat_one_shot(
             }
 
             for tc in &tool_calls {
-                let args: Value = serde_json::from_str(&tc.function.arguments)
-                    .unwrap_or_else(|_| json!({ "raw": tc.function.arguments }));
-                let res = match tools.execute(policy, &tc.function.name, args).await {
-                    Ok(r) => r,
-                    Err(e) => ToolResult {
-                        ok: false,
-                        result: json!({ "error": e.to_string() }),
-                    },
-                };
+                let res = run_tool_call(tools, policy, tc).await;
                 let tool_msg = Message {
                     role: Role::Tool,
-                    content: Some(res.into_value()),
+                    content: Some(res),
                     name: Some(tc.function.name.clone()),
                     tool_call_id: Some(tc.id.clone()),
                     tool_calls: None,
@@ -270,19 +272,10 @@ pub async fn chat_one_shot(
 
         // Execute tool calls
         for tc in &choice.message.tool_calls {
-            let args: Value = serde_json::from_str(&tc.function.arguments)
-                .unwrap_or_else(|_| json!({ "raw": tc.function.arguments }));
-
-            let res = match tools.execute(policy, &tc.function.name, args).await {
-                Ok(r) => r,
-                Err(e) => ToolResult {
-                    ok: false,
-                    result: json!({ "error": e.to_string() }),
-                },
-            };
+            let res = run_tool_call(tools, policy, tc).await;
             let tool_msg = Message {
                 role: Role::Tool,
-                content: Some(res.into_value()),
+                content: Some(res),
                 name: Some(tc.function.name.clone()),
                 tool_call_id: Some(tc.id.clone()),
                 tool_calls: None,
@@ -328,6 +321,53 @@ fn build_venice_parameters(cfg: &Config) -> Value {
         "parallel_tool_calls": cfg.venice_parameters.parallel_tool_calls,
         "character_slug": cfg.venice_parameters.character_slug,
         "prompt_cache_key": cfg.venice_parameters.prompt_cache_key,
+    })
+}
+
+async fn run_tool_call(
+    tools: &ToolRegistry,
+    policy: &ToolRuntimePolicy,
+    tc: &ToolCall,
+) -> Value {
+    let args: Value = serde_json::from_str(&tc.function.arguments)
+        .unwrap_or_else(|_| json!({ "raw": tc.function.arguments }));
+
+    let res = match timeout(TOOL_EXEC_TIMEOUT, tools.execute(policy, &tc.function.name, args)).await
+    {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => ToolResult {
+            ok: false,
+            result: json!({ "error": e.to_string() }),
+        },
+        Err(_) => ToolResult {
+            ok: false,
+            result: json!({
+                "error": "tool execution timed out",
+                "timeout_seconds": TOOL_EXEC_TIMEOUT.as_secs()
+            }),
+        },
+    };
+
+    cap_tool_result(res.into_value())
+}
+
+fn cap_tool_result(value: Value) -> Value {
+    let Ok(bytes) = serde_json::to_vec(&value) else {
+        return json!({
+            "ok": false,
+            "result": { "error": "tool result serialization failed" }
+        });
+    };
+    if bytes.len() <= TOOL_RESULT_MAX_BYTES {
+        return value;
+    }
+    json!({
+        "ok": false,
+        "result": {
+            "error": "tool result too large",
+            "max_bytes": TOOL_RESULT_MAX_BYTES,
+            "actual_bytes": bytes.len()
+        }
     })
 }
 

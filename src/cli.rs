@@ -224,7 +224,7 @@ pub async fn run(args: Args) -> Result<()> {
             let mut cache = cache.ok_or_else(|| anyhow!("characters requires cache enabled"))?;
             match cmd {
                 CharactersCmd::List => {
-                    crate::api::characters::characters_list(&client, &mut cache).await
+                    crate::api::characters::characters_list(&client, &mut cache, &cfg).await
                 }
                 CharactersCmd::Get { slug } => {
                     crate::api::characters::characters_get(&client, &slug).await
@@ -321,19 +321,34 @@ pub async fn run(args: Args) -> Result<()> {
 fn apply_config_set(cfg: &mut Config, key: &str, value: &str) -> Result<()> {
     match key {
         "base_url" => cfg.base_url = value.to_string(),
+        "api_key" => cfg.api_key = Some(value.to_string()),
         "default_model" => cfg.default_model = value.to_string(),
         "system_prompt" => cfg.system_prompt = Some(value.to_string()),
         "character_slug" => cfg.venice_parameters.character_slug = Some(value.to_string()),
+        "include_venice_system_prompt" => {
+            cfg.venice_parameters.include_venice_system_prompt = parse_bool(value)?
+        }
+        "parallel_tool_calls" => {
+            cfg.venice_parameters.parallel_tool_calls = parse_bool(value)?;
+        }
         "models_ttl_hours" => {
             cfg.models_ttl_hours = value
                 .parse()
                 .map_err(|_| anyhow!("models_ttl_hours must be an integer"))?
+        }
+        "characters_ttl_hours" => {
+            cfg.characters_ttl_hours = value
+                .parse()
+                .map_err(|_| anyhow!("characters_ttl_hours must be an integer"))?
         }
         "tool_loop" => {
             cfg.tool_policy.enable_tool_loop = parse_bool(value)?;
         }
         "allow_exec_tools" => {
             cfg.tool_policy.allow_exec_tools = parse_bool(value)?;
+        }
+        "allowed_exec" => {
+            cfg.tool_policy.allowed_exec = parse_csv_list(value);
         }
         "prompt_cache_key" => cfg.venice_parameters.prompt_cache_key = Some(value.to_string()),
         _ => return Err(anyhow!("unsupported config key: {key}")),
@@ -343,9 +358,25 @@ fn apply_config_set(cfg: &mut Config, key: &str, value: &str) -> Result<()> {
 
 fn apply_config_clear(cfg: &mut Config, key: &str) -> Result<()> {
     match key {
+        "api_key" => cfg.api_key = None,
         "system_prompt" => cfg.system_prompt = None,
         "character_slug" => cfg.venice_parameters.character_slug = None,
         "prompt_cache_key" => cfg.venice_parameters.prompt_cache_key = None,
+        "include_venice_system_prompt" => {
+            cfg.venice_parameters.include_venice_system_prompt =
+                crate::config::VeniceParameters::default().include_venice_system_prompt;
+        }
+        "parallel_tool_calls" => {
+            cfg.venice_parameters.parallel_tool_calls =
+                crate::config::VeniceParameters::default().parallel_tool_calls;
+        }
+        "tool_loop" => {
+            cfg.tool_policy.enable_tool_loop = crate::config::ToolPolicy::default().enable_tool_loop;
+        }
+        "allow_exec_tools" => {
+            cfg.tool_policy.allow_exec_tools = crate::config::ToolPolicy::default().allow_exec_tools;
+        }
+        "allowed_exec" => cfg.tool_policy.allowed_exec.clear(),
         _ => return Err(anyhow!("unsupported config key: {key}")),
     }
     Ok(())
@@ -357,4 +388,13 @@ fn parse_bool(value: &str) -> Result<bool> {
         "false" | "0" | "no" | "off" => Ok(false),
         _ => Err(anyhow!("expected boolean (true/false)")),
     }
+}
+
+fn parse_csv_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect()
 }

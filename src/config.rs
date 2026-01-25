@@ -12,19 +12,29 @@ pub struct ConfigPaths {
 
 impl ConfigPaths {
     pub fn discover() -> Result<Self> {
-        let (config_dir, data_dir) = if let (Ok(c), Ok(d)) = (
-            std::env::var("VENICE_CONFIG_DIR"),
-            std::env::var("VENICE_DATA_DIR"),
-        ) {
-            (PathBuf::from(c), PathBuf::from(d))
+        let config_override = std::env::var("VENICE_CONFIG_DIR").ok().map(PathBuf::from);
+        let data_override = std::env::var("VENICE_DATA_DIR").ok().map(PathBuf::from);
+        let proj = if config_override.is_some() && data_override.is_some() {
+            None
         } else {
-            let proj = ProjectDirs::from("ai", "venice", "venice-cli")
-                .context("failed to resolve config directories")?;
-            (
-                proj.config_dir().to_path_buf(),
-                proj.data_local_dir().to_path_buf(),
+            Some(
+                ProjectDirs::from("ai", "venice", "venice-cli")
+                    .context("failed to resolve config directories")?,
             )
         };
+
+        let config_dir = config_override.unwrap_or_else(|| {
+            proj.as_ref()
+                .expect("config override missing project dirs")
+                .config_dir()
+                .to_path_buf()
+        });
+        let data_dir = data_override.unwrap_or_else(|| {
+            proj.as_ref()
+                .expect("data override missing project dirs")
+                .data_local_dir()
+                .to_path_buf()
+        });
 
         fs::create_dir_all(&config_dir)?;
         fs::create_dir_all(&data_dir)?;
@@ -101,6 +111,10 @@ pub struct Config {
     /// Auto-refresh models when cache older than this many hours.
     #[serde(default = "default_models_ttl_hours")]
     pub models_ttl_hours: u64,
+
+    /// Auto-refresh characters when cache older than this many hours.
+    #[serde(default = "default_characters_ttl_hours")]
+    pub characters_ttl_hours: u64,
 }
 
 fn default_base_url() -> String {
@@ -110,6 +124,9 @@ fn default_model() -> String {
     "venice-uncensored".to_string()
 }
 fn default_models_ttl_hours() -> u64 {
+    24
+}
+fn default_characters_ttl_hours() -> u64 {
     24
 }
 
@@ -128,6 +145,7 @@ impl Config {
                 venice_parameters: VeniceParameters::default(),
                 tool_policy: ToolPolicy::default(),
                 models_ttl_hours: default_models_ttl_hours(),
+                characters_ttl_hours: default_characters_ttl_hours(),
             };
             cfg.save(paths)?;
             Ok(cfg)

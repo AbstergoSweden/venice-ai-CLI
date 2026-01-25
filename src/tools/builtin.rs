@@ -4,6 +4,8 @@ use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use serde_json::json;
 use std::collections::HashMap;
+use std::net::IpAddr;
+use tokio::net::lookup_host;
 
 pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
     let mut specs = vec![];
@@ -95,9 +97,18 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
             if !is_url_allowed(&parsed, &policy.allowed_exec) {
                 return Err(anyhow!("http_get blocked by allowlist"));
             }
+            let host = parsed
+                .host_str()
+                .ok_or_else(|| anyhow!("invalid url host"))?
+                .to_string();
+            let port = parsed.port_or_known_default().ok_or_else(|| anyhow!("invalid url port"))?;
+            let resolved_ip = resolve_public_ip(&host, port).await?;
+            let resolved_addr = std::net::SocketAddr::new(resolved_ip, port);
 
             let resp = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .resolve(host.as_str(), resolved_addr)
                 .build()?
                 .get(parsed)
                 .send()
@@ -148,27 +159,89 @@ fn is_url_allowed(url: &reqwest::Url, allowlist: &[String]) -> bool {
     }
 
     let host = url.host_str().unwrap_or("").to_lowercase();
-    let url_str = url.as_str();
+    let scheme = url.scheme().to_lowercase();
+    let port = url.port_or_known_default();
+    let path = url.path();
 
-    allowlist.iter().any(|entry| {
-        if entry.starts_with("http://") || entry.starts_with("https://") {
-            // Prefix match on full URL
-            url_str.starts_with(entry)
-        } else if let Some(suffix) = entry.strip_prefix("*.") {
-            // Wildcard domain match
-            // e.g. *.trusted.com matches api.trusted.com but NOT trusted.com or faketrusted.com
-            let suffix = suffix.to_lowercase();
-            host.ends_with(&format!(".{}", suffix))
-        } else if let Some(suffix) = entry.strip_prefix('.') {
-            // .trusted.com behavior (same as *.)
-            let suffix = suffix.to_lowercase();
-            host.ends_with(&format!(".{}", suffix))
-        } else {
-            // Exact host match
-            let entry = entry.to_lowercase();
-            host == entry
+    allowlist.iter().any(|raw| {
+        let entry = raw.trim();
+        if entry.is_empty() {
+            return false;
         }
+
+        if entry.starts_with("http://") || entry.starts_with("https://") {
+            let Ok(allowed) = reqwest::Url::parse(entry) else {
+                return false;
+            };
+            let Some(allowed_host) = allowed.host_str() else {
+                return false;
+            };
+            let allowed_host = allowed_host.to_lowercase();
+            if allowed.scheme().to_lowercase() != scheme {
+                return false;
+            }
+            if allowed_host != host {
+                return false;
+            }
+            if allowed.port_or_known_default() != port {
+                return false;
+            }
+            let allowed_path = allowed.path();
+            if allowed_path != "/" && !path.starts_with(allowed_path) {
+                return false;
+            }
+            return true;
+        }
+
+        if let Some(suffix) = entry.strip_prefix("*.") {
+            let suffix = suffix.to_lowercase();
+            return host.ends_with(&format!(".{}", suffix));
+        }
+        if let Some(suffix) = entry.strip_prefix('.') {
+            let suffix = suffix.to_lowercase();
+            return host.ends_with(&format!(".{}", suffix));
+        }
+
+        host == entry.to_lowercase()
     })
+}
+
+fn is_public_ip(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ipv4) => {
+            !(ipv4.is_private()
+                || ipv4.is_loopback()
+                || ipv4.is_link_local()
+                || ipv4.is_broadcast()
+                || ipv4.is_unspecified()
+                || ipv4.is_multicast())
+        }
+        IpAddr::V6(ipv6) => {
+            !(ipv6.is_loopback()
+                || ipv6.is_unspecified()
+                || ipv6.is_multicast()
+                || ipv6.is_unicast_link_local()
+                || (ipv6.segments()[0] & 0xfe00) == 0xfc00)
+        }
+    }
+}
+
+async fn resolve_public_ip(host: &str, port: u16) -> Result<IpAddr> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_public_ip(&ip) {
+            return Ok(ip);
+        }
+        return Err(anyhow!("http_get blocked by private ip"));
+    }
+
+    let addrs = lookup_host((host, port)).await?;
+    for addr in addrs {
+        let ip = addr.ip();
+        if is_public_ip(&ip) {
+            return Ok(ip);
+        }
+    }
+    Err(anyhow!("http_get blocked by resolved private ip"))
 }
 
 // ---- tiny expression evaluator (Shunting-yard + RPN) ----

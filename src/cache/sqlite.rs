@@ -42,6 +42,7 @@ impl Cache {
         self.conn.execute_batch(
             r#"
             PRAGMA journal_mode=WAL;
+            PRAGMA foreign_keys=ON;
 
             CREATE TABLE IF NOT EXISTS conversations (
               id TEXT PRIMARY KEY,
@@ -334,6 +335,36 @@ impl Cache {
             params![now, json.to_string()],
         )?;
         Ok(())
+    }
+
+    pub fn characters_get(&self) -> Result<(String, Value)> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT fetched_at, json FROM characters_cache WHERE id=1")?;
+        let mut rows = stmt.query([])?;
+        if let Some(row) = rows.next()? {
+            let at: String = row.get(0)?;
+            let js: String = row.get(1)?;
+            let v: Value = serde_json::from_str(&js)?;
+            Ok((at, v))
+        } else {
+            Ok(("never".to_string(), Value::Null))
+        }
+    }
+
+    pub fn characters_is_stale(&self, ttl_hours: u64) -> Result<bool> {
+        let (at, _) = self.characters_get()?;
+        if at == "never" {
+            return Ok(true);
+        }
+        let dt = DateTime::parse_from_rfc3339(&at)
+            .context("bad fetched_at")?
+            .with_timezone(&Utc);
+        let age = Utc::now().signed_duration_since(dt);
+        if age.num_seconds() < 0 {
+            return Ok(true);
+        }
+        Ok(age.num_hours() as u64 >= ttl_hours)
     }
 }
 

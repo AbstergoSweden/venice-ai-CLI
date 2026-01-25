@@ -65,8 +65,19 @@ impl ToolRegistry {
 
     pub fn from_file(p: &Path) -> Result<Self> {
         let s = std::fs::read_to_string(p)?;
-        let specs: Vec<ToolSpec> =
+        let value: Value =
             serde_json::from_str(&s).map_err(|e| anyhow!("invalid tools json: {e}"))?;
+        let specs: Vec<ToolSpec> = if value.is_array() {
+            serde_json::from_value(value).map_err(|e| anyhow!("invalid tools array: {e}"))?
+        } else if let Some(tools) = value.get("tools") {
+            serde_json::from_value(tools.clone())
+                .map_err(|e| anyhow!("invalid tools object: {e}"))?
+        } else {
+            return Err(anyhow!(
+                "invalid tools json: expected array or object with \"tools\""
+            ));
+        };
+        let specs = dedupe_specs(specs);
         // No handlers provided; file tools are "declare-only" unless they match built-ins.
         let mut reg = Self::builtins();
         reg.merge_specs(specs);
@@ -106,10 +117,28 @@ impl ToolRegistry {
     }
 }
 
+fn dedupe_specs(specs: Vec<ToolSpec>) -> Vec<ToolSpec> {
+    let mut out: Vec<ToolSpec> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for spec in specs {
+        let name = spec.function.name.clone();
+        if let Some(idx) = index.get(&name).copied() {
+            out[idx] = spec;
+        } else {
+            index.insert(name, out.len());
+            out.push(spec);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::chat::ToolFunction;
+    use serde_json::json;
+    use std::fs;
+    use tempfile::tempdir;
 
     #[test]
     fn test_deduplication() {
@@ -153,5 +182,80 @@ mod tests {
 
         // Handler should still exist for calc (we didn't touch handlers)
         assert!(reg.handlers.contains_key("calc"));
+    }
+
+    #[test]
+    fn tools_file_accepts_array_form() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("tools.json");
+        let payload = json!([
+            {
+                "type": "function",
+                "function": {
+                    "name": "array_tool",
+                    "description": "from array",
+                    "parameters": {}
+                }
+            }
+        ]);
+        fs::write(&path, serde_json::to_string_pretty(&payload).unwrap()).unwrap();
+
+        let reg = ToolRegistry::from_file(&path).unwrap();
+        let spec = reg
+            .specs()
+            .into_iter()
+            .find(|s| s.function.name == "array_tool")
+            .expect("array_tool missing");
+        assert_eq!(spec.function.description.as_deref(), Some("from array"));
+    }
+
+    #[test]
+    fn tools_file_accepts_object_with_tools_and_dedupes() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("tools.json");
+        let payload = json!({
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "calc",
+                        "description": "override one",
+                        "parameters": {}
+                    }
+                },
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "calc",
+                        "description": "override two",
+                        "parameters": {}
+                    }
+                },
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "obj_tool",
+                        "description": "from object",
+                        "parameters": {}
+                    }
+                }
+            ]
+        });
+        fs::write(&path, serde_json::to_string_pretty(&payload).unwrap()).unwrap();
+
+        let reg = ToolRegistry::from_file(&path).unwrap();
+        let calc = reg
+            .specs()
+            .into_iter()
+            .find(|s| s.function.name == "calc")
+            .expect("calc missing");
+        assert_eq!(calc.function.description.as_deref(), Some("override two"));
+
+        let obj = reg
+            .specs()
+            .into_iter()
+            .find(|s| s.function.name == "obj_tool")
+            .expect("obj_tool missing");
+        assert_eq!(obj.function.description.as_deref(), Some("from object"));
     }
 }

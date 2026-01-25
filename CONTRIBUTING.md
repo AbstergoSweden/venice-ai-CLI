@@ -10,6 +10,13 @@
     cargo build
     ```
 
+4. Optional local config overrides for tests or multiple sandboxes:
+
+    ```bash
+    export VENICE_CONFIG_DIR="$HOME/.config/venice-cli-dev"
+    export VENICE_DATA_DIR="$HOME/.local/share/venice-cli-dev"
+    ```
+
 ## Workflow
 
 1. **Create a Branch**: Use a descriptive name (e.g., `feat/new-tool` or `fix/auth`).

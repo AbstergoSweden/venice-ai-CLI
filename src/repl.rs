@@ -92,7 +92,7 @@ pub async fn run_repl(
                         }
                         Slash::CharacterList => {
                             if let Some(c) = cache.as_deref_mut() {
-                                crate::api::characters::characters_list(client, c).await?;
+                                crate::api::characters::characters_list(client, c, cfg).await?;
                             } else {
                                 println!("cache disabled; cannot store characters list");
                             }

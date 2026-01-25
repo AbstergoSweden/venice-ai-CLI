@@ -56,7 +56,7 @@ venice chat "hello from rust"
 Resume a conversation:
 
 ```bash
-venice chat --resume <id> "continue"
+venice chat --resume 9b3e7f1a-2f5c-4b7a-9d6f-3d9e7a8c2b1f "continue"
 ```
 
 Start an interactive REPL with slash commands:
@@ -76,15 +76,15 @@ venice repl --fresh
 - `/init`: Start a new conversation (new cache thread)
 - `/help`: Show available slash commands
 - `/settings`: Show current settings
-- `/system_prompt <text>`: Set system prompt for this session
+- `/system_prompt Answer in short bullet points.`: Set system prompt for this session
 - `/system_prompt save`: Persist current system prompt to config
 - `/system_prompt clear`: Clear session prompt
 - `/character list`: List available characters
-- `/character use <slug>`: Set character
+- `/character use venice-mentor`: Set character
 - `/models refresh`: Fetch latest models
 - `/tools list`: List available tools
 - `/tools on|off`: Enable/disable tool loop
-- `/history list|show|export`: Inspect cached conversations
+- `/history list|show|export`: Inspect cached conversations (e.g., `/history show 9b3e7f1a-2f5c-4b7a-9d6f-3d9e7a8c2b1f`)
 - `/exit`: Quit
 
 ### Tools
@@ -106,13 +106,13 @@ venice history list
 Show a conversation:
 
 ```bash
-venice history show <id>
+venice history show 9b3e7f1a-2f5c-4b7a-9d6f-3d9e7a8c2b1f
 ```
 
 Export a conversation:
 
 ```bash
-venice history export <id> --format json
+venice history export 9b3e7f1a-2f5c-4b7a-9d6f-3d9e7a8c2b1f --format json
 ```
 
 ### Config
@@ -134,6 +134,44 @@ Clear config keys:
 ```bash
 venice config clear system_prompt
 ```
+
+### Tool Policy (http_get allowlist)
+
+`http_get` is disabled unless you explicitly enable exec tools and allowlist hosts. Allowlist entries can be bare hosts (`example.com`), wildcard subdomains (`*.trusted.com`), or full URLs to enforce scheme/port/path. Requests to private/loopback/link-local IPs are blocked, and redirects are disabled.
+
+Enable and allowlist:
+
+```bash
+venice config set allow_exec_tools true
+venice config set allowed_exec example.com,*.trusted.com,https://api.venice.ai
+```
+
+### Config Overrides
+
+You can override the config and data directories per run. If you set only one, the other uses the default Venice CLI location.
+
+```bash
+export VENICE_CONFIG_DIR="$HOME/.config/venice-cli-dev"
+export VENICE_DATA_DIR="$HOME/.local/share/venice-cli-dev"
+```
+
+### Config Keys
+
+Supported keys for `venice config set`:
+
+- `base_url` (string)
+- `api_key` (string)
+- `default_model` (string)
+- `system_prompt` (string)
+- `character_slug` (string)
+- `include_venice_system_prompt` (bool)
+- `parallel_tool_calls` (bool)
+- `models_ttl_hours` (integer)
+- `characters_ttl_hours` (integer)
+- `tool_loop` (bool)
+- `allow_exec_tools` (bool)
+- `allowed_exec` (comma-separated list)
+- `prompt_cache_key` (string)
 
 ## Development
 

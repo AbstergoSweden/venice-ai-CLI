@@ -5,6 +5,7 @@ pub mod models;
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use reqwest::Client;
+use std::time::Duration;
 
 #[derive(Clone)]
 pub struct VeniceClient {
@@ -15,7 +16,8 @@ pub struct VeniceClient {
 impl VeniceClient {
     pub fn new(base_url: String, api_key: Option<String>) -> Result<Self> {
         let mut headers = HeaderMap::new();
-        headers.insert(USER_AGENT, HeaderValue::from_static("venice-cli-rs/0.1.0"));
+        let ua = format!("venice-cli-rs/{}", env!("CARGO_PKG_VERSION"));
+        headers.insert(USER_AGENT, HeaderValue::from_str(&ua)?);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
         if let Some(k) = api_key {
@@ -25,7 +27,8 @@ impl VeniceClient {
 
         let client = Client::builder()
             .default_headers(headers)
-            .timeout(std::time::Duration::from_secs(120))
+            .timeout(Duration::from_secs(120))
+            .connect_timeout(Duration::from_secs(10))
             .build()
             .context("failed to build http client")?;
 

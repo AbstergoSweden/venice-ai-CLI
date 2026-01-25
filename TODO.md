@@ -1,40 +1,41 @@
 # TODO (Full codebase scan — 2026-01-25)
 
-This list consolidates correctness, security, UX, docs, and maintenance gaps found across the repo. Items are grouped by severity.
+This list consolidates bugs, pitfalls, and improvements discovered across src/, tests/, docs/, and repo root. Items are grouped by severity and scoped to concrete files.
 
-## P0 — Security / correctness (must fix)
+## P0 — Security / correctness
 
-- [x] Remove the real API key from `.env`, rotate the key, and ensure the file remains untracked (gitleaks should stay green). (`.env`, `.gitignore`)
-- [x] Add hard timeouts to all HTTP calls (client-wide and `http_get`) to prevent hangs. (`src/api/mod.rs`, `src/tools/builtin.rs`)
-- [x] Harden `http_get` allowlist matching: parse allowlist entries as URLs/hosts, normalize case, block userinfo/prefix tricks (e.g., `https://good.com.evil`), and consider blocking IP literals/private ranges even when allowlisted. (`src/tools/builtin.rs`)
-- [x] When a tool handler fails, return a tool error message (`ok:false`, error string) instead of aborting the entire chat loop. (`src/api/chat.rs`, `src/tools/mod.rs`)
-- [ ] Enforce conversation integrity: enable `PRAGMA foreign_keys = ON`, and handle resume IDs that don’t exist (error or create explicitly). (`src/cache/sqlite.rs`, `src/api/chat.rs`)
+- [x] Block DNS-rebinding SSRF in http_get by resolving hostnames and rejecting private, loopback, link-local, and unique-local IPs after resolution. (`src/tools/builtin.rs`)
+- [x] Enforce allowlist checks across redirects for http_get (disable redirects or validate each hop). (`src/tools/builtin.rs`)
+- [x] Add a tool execution timeout and output-size cap at the tool-loop layer, not only inside individual tools. (`src/api/chat.rs`, `src/tools/builtin.rs`)
+- [ ] Keep `.env` untracked and free of real secrets; preserve only a safe example value. (`.env`, `.gitignore`)
 
-## P1 — Reliability / behavior gaps
+## P1 — Reliability / behavior
 
-- [ ] Allow partial overrides for `VENICE_CONFIG_DIR` / `VENICE_DATA_DIR` (currently requires both). (`src/config.rs`)
-- [ ] On `models_refresh` failure, fall back to cached data with a warning instead of failing the command. (`src/api/models.rs`)
-- [ ] Add character cache TTL (or document why it’s always live) and add a cached fallback path. (`src/api/characters.rs`, `src/cache/sqlite.rs`)
-- [ ] URL-encode character slugs in `characters_get`. (`src/api/characters.rs`)
-- [ ] Handle `{data:[...]}` for `/characters` the same way as models. (`src/api/characters.rs`)
-- [ ] Use build/version metadata in the User-Agent (e.g., from `env!("CARGO_PKG_VERSION")`). (`src/api/mod.rs`)
-- [ ] Normalize/validate tool specs loaded from file: accept OpenAI-style `{"tools":[...]}` and dedupe duplicates within the file. (`src/tools/mod.rs`)
+- [ ] Reuse a shared reqwest client for http_get with consistent headers, proxy behavior, connect timeout, and TLS settings. (`src/tools/builtin.rs`, `src/api/mod.rs`)
+- [ ] Support allowlist entries that include host plus port without a scheme, or document that a scheme is required for port and path matching. (`src/tools/builtin.rs`, `docs/SECURITY.md`)
+- [ ] Make the tool loop limit configurable and visible in config and help output. (`src/api/chat.rs`, `src/config.rs`, `src/cli.rs`, `README.md`)
+- [x] Extend `venice config set` and `venice config clear` to cover remaining config keys: api_key, include_venice_system_prompt, parallel_tool_calls, and tool_policy.allowed_exec list parsing. (`src/cli.rs`, `src/config.rs`, `README.md`)
+- [x] Add tests for history list/show/export behavior. (`tests/`)
+- [x] Add tests for config set/clear behavior. (`tests/`)
+- [x] Add tests for ToolRegistry file parsing for both array and object-with-tools forms. (`src/tools/mod.rs`, `tests/`)
+- [ ] Replace schema drift fixes with explicit schema versioning and migrations. (`src/cache/sqlite.rs`)
 
-## P2 — UX / feature parity with AGENTS.md
+## P2 — UX / documentation
 
-- [x] Implemented REPL `--fresh` semantics + tests, `/help`, tools list, history commands, `--resume` alias, config command, session-scoped system prompt, and conversation metadata storage. (2026-01-25)
+- [x] Document http_get and tool allowlist behavior, including how to enable allow_exec_tools and configure allowed_exec. (`README.md`, `docs/SECURITY.md`)
+- [x] Document VENICE_CONFIG_DIR and VENICE_DATA_DIR overrides and how they interact. (`README.md`, `CONTRIBUTING.md`)
+- [x] Document models_ttl_hours and characters_ttl_hours config keys. (`README.md`)
+- [x] Add a config keys section listing supported keys and value types for `venice config set`. (`README.md`)
+- [x] Expand history and tools docs with concrete examples that avoid placeholder tokens. (`README.md`)
+- [x] Clean up `venice api source of truth.md` with headings and de-duplicated links. (`venice api source of truth.md`)
+- [x] Add a short note about gitleaks and `.gitleaksignore` scope. (`SECURITY.md` or `docs/SECURITY.md`)
+- [x] Align contact info across README, SECURITY, and docs to use 2-craze-headmen@icloud.com and Faye Hakansdotter. (`README.md`, `SECURITY.md`, `docs/SECURITY.md`)
 
 ## P3 — Quality / maintainability
 
-- [ ] Provide structured tool errors (policy vs handler) and include optional `meta` fields in tool results. (`src/tools/mod.rs`, `src/tools/builtin.rs`)
-- [ ] Support unary minus, division-by-zero handling, and clear error messages in `calc` (or document limitations). (`src/tools/builtin.rs`, `docs/SECURITY.md`)
-- [ ] Add retry/backoff (or at least clear error context + request ID) for API calls. (`src/api/mod.rs`, `src/api/chat.rs`, `src/api/models.rs`, `src/api/characters.rs`)
-- [ ] Add `models/traits` sync to support compatibility mapping. (`src/api/models.rs`, `src/cache/sqlite.rs`)
-- [ ] Add a dedicated tool execution timeout and a max output size limit per tool call. (`src/tools/builtin.rs`, `src/api/chat.rs`)
-
-## Docs / repo hygiene
-
-- [ ] Update README to mention `http_get` exists but is disabled by default unless allowlisted. (`README.md`)
-- [ ] Document `VENICE_CONFIG_DIR` and `VENICE_DATA_DIR` overrides. (`README.md`, `CONTRIBUTING.md`)
-- [ ] Clean up `venice api source of truth.md` (dedupe links, add headings). (`venice api source of truth.md`)
-- [ ] Add a short note about gitleaks usage and `.gitleaksignore` scope. (`SECURITY.md` or `docs/SECURITY.md`)
+- [ ] Enrich tool error responses with structured fields and distinguish policy errors from handler errors. (`src/tools/mod.rs`, `src/tools/builtin.rs`, `src/api/chat.rs`)
+- [ ] Improve calc with unary minus support, divide-by-zero handling, and clearer error messages. (`src/tools/builtin.rs`)
+- [ ] Add retry and backoff with request ID context for API failures. (`src/api/mod.rs`, `src/api/chat.rs`, `src/api/models.rs`, `src/api/characters.rs`)
+- [ ] Add a consistent JSON size cap for tool outputs returned to the model. (`src/api/chat.rs`)
+- [ ] Add models traits sync for compatibility mapping if required by Venice. (`src/api/models.rs`, `src/cache/sqlite.rs`)
+- [ ] Add tool-loop edge-case tests for max loop limit and error propagation. (`tests/non_stream_tool_loop.rs`, `tests/stream_tool_loop.rs`)
