@@ -16,7 +16,10 @@ pub async fn models_refresh(
         return Ok(());
     }
     let url = client.url("/models");
-    let resp = client.execute_with_retry(client.client.get(url)).await?.error_for_status()?;
+    let resp = client
+        .execute_with_retry(client.client.get(url))
+        .await?
+        .error_for_status()?;
     let json: Value = resp.json().await?;
     cache.models_put(json)?;
     Ok(())
@@ -54,7 +57,10 @@ pub async fn models_diff(client: &VeniceClient, cache: &mut Cache, _cfg: &Config
     // Diff cached vs fresh
     let (old_at, old) = cache.models_get()?;
     let url = client.url("/models");
-    let resp = client.execute_with_retry(client.client.get(url)).await?.error_for_status()?;
+    let resp = client
+        .execute_with_retry(client.client.get(url))
+        .await?
+        .error_for_status()?;
     let fresh: Value = resp.json().await?;
     let fresh_at: DateTime<Utc> = Utc::now();
 

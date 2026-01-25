@@ -15,17 +15,16 @@ pub async fn characters_refresh(
         return Ok(());
     }
     let url = client.url("/characters");
-    let resp = client.execute_with_retry(client.client.get(url)).await?.error_for_status()?;
+    let resp = client
+        .execute_with_retry(client.client.get(url))
+        .await?
+        .error_for_status()?;
     let json: Value = resp.json().await?;
     cache.characters_put(json)?;
     Ok(())
 }
 
-pub async fn characters_list(
-    client: &VeniceClient,
-    cache: &mut Cache,
-    cfg: &Config,
-) -> Result<()> {
+pub async fn characters_list(client: &VeniceClient, cache: &mut Cache, cfg: &Config) -> Result<()> {
     if let Err(err) = characters_refresh(client, cache, cfg, false).await {
         eprintln!("characters refresh failed: {err}; using cached data");
     }
@@ -58,7 +57,10 @@ pub async fn characters_get(client: &VeniceClient, slug: &str) -> Result<()> {
         segments.push(slug);
     }
     let url = url.to_string();
-    let resp = client.execute_with_retry(client.client.get(url)).await?.error_for_status()?;
+    let resp = client
+        .execute_with_retry(client.client.get(url))
+        .await?
+        .error_for_status()?;
     let json: Value = resp.json().await?;
     println!("{}", serde_json::to_string_pretty(&json)?);
     Ok(())

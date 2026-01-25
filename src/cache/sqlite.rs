@@ -32,10 +32,7 @@ fn add_column_if_missing(conn: &Connection, table: &str, column_def: &str) -> Re
     if has_column(conn, table, &column)? {
         return Ok(());
     }
-    conn.execute(
-        &format!("ALTER TABLE {table} ADD COLUMN {column_def}"),
-        [],
-    )?;
+    conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column_def}"), [])?;
     Ok(())
 }
 
@@ -156,7 +153,6 @@ impl Cache {
         Ok(())
     }
 
-
     fn maybe_migrate_schema(&self) -> Result<()> {
         // Get current schema version
         let current_version = self.get_current_schema_version()?;
@@ -190,7 +186,10 @@ impl Cache {
         match table_exists {
             Ok(exists) if exists => {
                 // Table exists, get the version
-                match self.conn.query_row("SELECT version FROM schema_info", [], |row| row.get(0)) {
+                match self
+                    .conn
+                    .query_row("SELECT version FROM schema_info", [], |row| row.get(0))
+                {
                     Ok(version) => Ok(version),
                     Err(_) => Ok(0), // If no version row exists, treat as version 0
                 }
@@ -202,7 +201,7 @@ impl Cache {
     fn set_schema_version(&self, version: i32) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO schema_info (version) VALUES (?)",
-            [version]
+            [version],
         )?;
         Ok(())
     }
@@ -435,17 +434,17 @@ impl Cache {
         latency_ms: u128,
         ok: bool,
     ) -> Result<()> {
-        let prompt_tokens = usage.map(|u| u.prompt_tokens).unwrap_or(0) as i64;
-        let completion_tokens = usage.map(|u| u.completion_tokens).unwrap_or(0) as i64;
-        let total_tokens = usage.map(|u| u.total_tokens).unwrap_or(0) as i64;
+        let prompt_tokens = usage.map(|u| u.prompt_tokens).unwrap_or(0);
+        let completion_tokens = usage.map(|u| u.completion_tokens).unwrap_or(0);
+        let total_tokens = usage.map(|u| u.total_tokens).unwrap_or(0);
         let cached_tokens = usage
             .and_then(|u| u.prompt_tokens_details.as_ref())
             .and_then(|d| d.cached_tokens)
-            .unwrap_or(0) as i64;
+            .unwrap_or(0);
         let cache_creation_input_tokens = usage
             .and_then(|u| u.prompt_tokens_details.as_ref())
             .and_then(|d| d.cache_creation_input_tokens)
-            .unwrap_or(0) as i64;
+            .unwrap_or(0);
         let now = Utc::now().to_rfc3339();
         let error_count = if ok { 0 } else { 1 };
 

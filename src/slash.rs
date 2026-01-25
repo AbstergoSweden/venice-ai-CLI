@@ -59,7 +59,7 @@ pub fn parse(line: &str) -> Slash {
         }
         "/character" => match parts.next().unwrap_or("") {
             "list" => Slash::CharacterList,
-            "use" => match parts.next() {
+            "use" | "set" => match parts.next() {
                 Some(slug) => Slash::CharacterUse(slug.to_string()),
                 None => Slash::Unknown("/character use".to_string()),
             },
@@ -115,7 +115,17 @@ mod tests {
             other => panic!("expected Unknown, got {:?}", other),
         }
 
+        match parse("/character set") {
+            Slash::Unknown(_) => {}
+            other => panic!("expected Unknown, got {:?}", other),
+        }
+
         match parse("/character use alice") {
+            Slash::CharacterUse(slug) => assert_eq!(slug, "alice"),
+            other => panic!("expected CharacterUse, got {:?}", other),
+        }
+
+        match parse("/character set alice") {
             Slash::CharacterUse(slug) => assert_eq!(slug, "alice"),
             other => panic!("expected CharacterUse, got {:?}", other),
         }

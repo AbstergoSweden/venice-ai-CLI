@@ -35,18 +35,10 @@ impl Default for Settings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SecuritySettings {
     pub auth: AuthSettings,
-}
-
-impl Default for SecuritySettings {
-    fn default() -> Self {
-        Self {
-            auth: AuthSettings::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,18 +81,10 @@ impl Default for UiSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct UiFooterSettings {
     pub hide_model_info: bool,
-}
-
-impl Default for UiFooterSettings {
-    fn default() -> Self {
-        Self {
-            hide_model_info: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,32 +123,16 @@ impl Default for ShellSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextSettings {
     pub file_filtering: FileFilteringSettings,
 }
 
-impl Default for ContextSettings {
-    fn default() -> Self {
-        Self {
-            file_filtering: FileFilteringSettings::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct FileFilteringSettings {
     pub respect_git_ignore: bool,
-}
-
-impl Default for FileFilteringSettings {
-    fn default() -> Self {
-        Self {
-            respect_git_ignore: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -277,7 +245,9 @@ impl Settings {
             "ui.enableWelcomeBack" => self.ui.enable_welcome_back = value,
             "ui.enableUserFeedback" => self.ui.enable_user_feedback = value,
             "tools.shell.showColor" => self.tools.shell.show_color = value,
-            "tools.shell.enableInteractiveShell" => self.tools.shell.enable_interactive_shell = value,
+            "tools.shell.enableInteractiveShell" => {
+                self.tools.shell.enable_interactive_shell = value
+            }
             "tools.autoAccept" => self.tools.auto_accept = value,
             "tools.useRipgrep" => self.tools.use_ripgrep = value,
             "tools.useBuiltinRipgrep" => self.tools.use_builtin_ripgrep = value,
@@ -300,23 +270,44 @@ impl Settings {
 
     pub fn list(&self) -> Vec<(String, bool)> {
         vec![
-            ("security.auth.qwenOauth".to_string(), self.security.auth.qwen_oauth),
-            ("ui.showStatusInTitle".to_string(), self.ui.show_status_in_title),
+            (
+                "security.auth.qwenOauth".to_string(),
+                self.security.auth.qwen_oauth,
+            ),
+            (
+                "ui.showStatusInTitle".to_string(),
+                self.ui.show_status_in_title,
+            ),
             ("ui.showMemoryUsage".to_string(), self.ui.show_memory_usage),
             ("ui.hideTips".to_string(), self.ui.hide_tips),
             ("ui.hideBanner".to_string(), self.ui.hide_banner),
-            ("ui.footer.hideModelInfo".to_string(), self.ui.footer.hide_model_info),
+            (
+                "ui.footer.hideModelInfo".to_string(),
+                self.ui.footer.hide_model_info,
+            ),
             ("ui.hideFooter".to_string(), self.ui.hide_footer),
-            ("ui.enableWelcomeBack".to_string(), self.ui.enable_welcome_back),
-            ("ui.enableUserFeedback".to_string(), self.ui.enable_user_feedback),
-            ("tools.shell.showColor".to_string(), self.tools.shell.show_color),
+            (
+                "ui.enableWelcomeBack".to_string(),
+                self.ui.enable_welcome_back,
+            ),
+            (
+                "ui.enableUserFeedback".to_string(),
+                self.ui.enable_user_feedback,
+            ),
+            (
+                "tools.shell.showColor".to_string(),
+                self.tools.shell.show_color,
+            ),
             (
                 "tools.shell.enableInteractiveShell".to_string(),
                 self.tools.shell.enable_interactive_shell,
             ),
             ("tools.autoAccept".to_string(), self.tools.auto_accept),
             ("tools.useRipgrep".to_string(), self.tools.use_ripgrep),
-            ("tools.useBuiltinRipgrep".to_string(), self.tools.use_builtin_ripgrep),
+            (
+                "tools.useBuiltinRipgrep".to_string(),
+                self.tools.use_builtin_ripgrep,
+            ),
             (
                 "context.fileFiltering.respectGitIgnore".to_string(),
                 self.context.file_filtering.respect_git_ignore,
@@ -330,9 +321,15 @@ impl Settings {
                 "general.debugKeystrokeLogging".to_string(),
                 self.general.debug_keystroke_logging,
             ),
-            ("general.terminalBell".to_string(), self.general.terminal_bell),
+            (
+                "general.terminalBell".to_string(),
+                self.general.terminal_bell,
+            ),
             ("output.textFormat".to_string(), self.output.text_format),
-            ("model.skipLoopDetection".to_string(), self.model.skip_loop_detection),
+            (
+                "model.skipLoopDetection".to_string(),
+                self.model.skip_loop_detection,
+            ),
             (
                 "model.enableOpenAILogging".to_string(),
                 self.model.enable_open_ai_logging,

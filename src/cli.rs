@@ -194,7 +194,10 @@ pub async fn run(args: Args) -> Result<()> {
     };
 
     let client = if requires_api_key {
-        Some(VeniceClient::new(cfg.base_url.clone(), cfg.api_key.clone())?)
+        Some(VeniceClient::new(
+            cfg.base_url.clone(),
+            cfg.api_key.clone(),
+        )?)
     } else {
         None
     };
@@ -482,10 +485,12 @@ fn apply_config_clear(cfg: &mut Config, key: &str) -> Result<()> {
                 crate::config::VeniceParameters::default().parallel_tool_calls;
         }
         "tool_loop" => {
-            cfg.tool_policy.enable_tool_loop = crate::config::ToolPolicy::default().enable_tool_loop;
+            cfg.tool_policy.enable_tool_loop =
+                crate::config::ToolPolicy::default().enable_tool_loop;
         }
         "allow_exec_tools" => {
-            cfg.tool_policy.allow_exec_tools = crate::config::ToolPolicy::default().allow_exec_tools;
+            cfg.tool_policy.allow_exec_tools =
+                crate::config::ToolPolicy::default().allow_exec_tools;
         }
         "allowed_exec" => cfg.tool_policy.allowed_exec.clear(),
         "max_tool_loops" => {

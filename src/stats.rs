@@ -12,9 +12,7 @@ pub fn print_stats(cache: &Cache) -> Result<()> {
     println!("Totals:");
     println!(
         "  requests: {}  errors: {}  avg_latency_ms: {:.1}",
-        totals.request_count,
-        totals.error_count,
-        totals.avg_latency_ms
+        totals.request_count, totals.error_count, totals.avg_latency_ms
     );
     println!(
         "  prompt_tokens: {}  completion_tokens: {}  total_tokens: {}",
@@ -25,9 +23,7 @@ pub fn print_stats(cache: &Cache) -> Result<()> {
         totals.cached_tokens, totals.cache_creation_input_tokens
     );
     println!();
-    println!(
-        "Model\trequests\terrors\tavg_ms\tprompt\tcompletion\ttotal\tcached\tcache_write"
-    );
+    println!("Model\trequests\terrors\tavg_ms\tprompt\tcompletion\ttotal\tcached\tcache_write");
     for row in stats {
         let avg = if row.request_count == 0 {
             0.0

@@ -41,8 +41,9 @@ impl VeniceClient {
                     match builder.send().await {
                         Ok(response) => {
                             // Check if the response indicates a retryable error
-                            if response.status().is_server_error() ||
-                               response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                            if response.status().is_server_error()
+                                || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+                            {
                                 if attempt < MAX_RETRIES {
                                     let delay = BASE_DELAY_MS * (2_u64.pow(attempt as u32 - 1)); // Exponential backoff
                                     eprintln!("Request failed with status {}, retrying in {}ms (attempt {}/{})",
@@ -58,8 +59,10 @@ impl VeniceClient {
                         Err(e) => {
                             if (e.is_connect() || e.is_timeout()) && attempt < MAX_RETRIES {
                                 let delay = BASE_DELAY_MS * (2_u64.pow(attempt as u32 - 1)); // Exponential backoff
-                                eprintln!("Request failed: {}, retrying in {}ms (attempt {}/{})",
-                                         e, delay, attempt, MAX_RETRIES);
+                                eprintln!(
+                                    "Request failed: {}, retrying in {}ms (attempt {}/{})",
+                                    e, delay, attempt, MAX_RETRIES
+                                );
                                 sleep(Duration::from_millis(delay)).await;
                                 continue;
                             }

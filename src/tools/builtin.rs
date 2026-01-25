@@ -52,7 +52,10 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
                 .ok_or_else(|| anyhow!("missing expr"))?;
             match eval_expr(expr) {
                 Ok(v) => Ok(ToolResult::success(json!({ "value": v }))),
-                Err(e) => Ok(ToolResult::handler_error(&e.to_string(), Some(json!({"expression": expr}))))
+                Err(e) => Ok(ToolResult::handler_error(
+                    &e.to_string(),
+                    Some(json!({"expression": expr})),
+                )),
             }
         })
     });
@@ -83,31 +86,37 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("missing url"))?
                 .to_string();
-            let max_bytes = args.get("max_bytes").and_then(|v| v.as_u64()).unwrap_or(8192).min(8192) as usize;
+            let max_bytes = args
+                .get("max_bytes")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(8192)
+                .min(8192) as usize;
             let parsed = reqwest::Url::parse(&url).map_err(|_| anyhow!("invalid url"))?;
             if parsed.scheme() != "http" && parsed.scheme() != "https" {
                 return Ok(ToolResult::handler_error(
                     &format!("unsupported scheme: {}", parsed.scheme()),
-                    Some(json!({"scheme": parsed.scheme(), "url": url}))
+                    Some(json!({"scheme": parsed.scheme(), "url": url})),
                 ));
             }
             if !policy.allow_exec_tools {
                 return Ok(ToolResult::policy_error(
                     "http_get disabled by policy",
-                    Some(json!({"url": url}))
+                    Some(json!({"url": url})),
                 ));
             }
             if !is_url_allowed(&parsed, &policy.allowed_exec) {
                 return Ok(ToolResult::policy_error(
                     "http_get blocked by allowlist",
-                    Some(json!({"url": url, "allowlist": policy.allowed_exec.clone()}))
+                    Some(json!({"url": url, "allowlist": policy.allowed_exec.clone()})),
                 ));
             }
             let host = parsed
                 .host_str()
                 .ok_or_else(|| anyhow!("invalid url host"))?
                 .to_string();
-            let port = parsed.port_or_known_default().ok_or_else(|| anyhow!("invalid url port"))?;
+            let port = parsed
+                .port_or_known_default()
+                .ok_or_else(|| anyhow!("invalid url port"))?;
             let resolved_ip = resolve_public_ip(&host, port).await?;
             let resolved_addr = std::net::SocketAddr::new(resolved_ip, port);
 
@@ -208,19 +217,19 @@ fn is_url_allowed(url: &reqwest::Url, allowlist: &[String]) -> bool {
         if let Some(suffix) = entry_host.strip_prefix("*.") {
             let suffix = suffix.to_lowercase();
             if host.ends_with(&format!(".{}", suffix)) {
-                return entry_port.map_or(true, |p| Some(p) == port);
+                return entry_port.is_none_or(|p| Some(p) == port);
             }
             return false;
         }
         if let Some(suffix) = entry_host.strip_prefix('.') {
             let suffix = suffix.to_lowercase();
             if host.ends_with(&format!(".{}", suffix)) {
-                return entry_port.map_or(true, |p| Some(p) == port);
+                return entry_port.is_none_or(|p| Some(p) == port);
             }
             return false;
         }
 
-        host == entry_host && entry_port.map_or(true, |p| Some(p) == port)
+        host == entry_host && entry_port.is_none_or(|p| Some(p) == port)
     })
 }
 
@@ -326,7 +335,9 @@ fn tokenize(s: &str) -> Result<Vec<Tok>> {
                 j += 1;
             }
             let num_str = &s[i..j];
-            let num: f64 = num_str.parse().map_err(|_| anyhow!("invalid number: '{}'", num_str))?;
+            let num: f64 = num_str
+                .parse()
+                .map_err(|_| anyhow!("invalid number: '{}'", num_str))?;
             out.push(Tok::Num(num));
             i = j;
             continue;
@@ -338,8 +349,8 @@ fn tokenize(s: &str) -> Result<Vec<Tok>> {
             }
             '-' => {
                 // Handle unary minus: if it's at the start or after an operator or opening paren, treat as unary
-                let is_unary = i == 0 ||
-                              (i > 0 && matches!(chars[i-1], '(' | '+' | '-' | '*' | '/'));
+                let is_unary =
+                    i == 0 || (i > 0 && matches!(chars[i - 1], '(' | '+' | '-' | '*' | '/'));
                 if is_unary {
                     // Insert a zero before the minus to handle unary minus as (0 - x)
                     out.push(Tok::Num(0.0));
@@ -424,7 +435,7 @@ fn eval_rpn(rpn: &[Tok]) -> Result<f64> {
                             return Err(anyhow!("division by zero"));
                         }
                         a / b
-                    },
+                    }
                     _ => return Err(anyhow!("unknown operator: {}", op)),
                 };
                 st.push(v);
@@ -433,7 +444,10 @@ fn eval_rpn(rpn: &[Tok]) -> Result<f64> {
         }
     }
     if st.len() != 1 {
-        return Err(anyhow!("malformed expression: stack has {} values, expected 1", st.len()));
+        return Err(anyhow!(
+            "malformed expression: stack has {} values, expected 1",
+            st.len()
+        ));
     }
     Ok(st[0])
 }
@@ -463,7 +477,7 @@ mod tests {
         assert!(check("http://example.com/foo"));
         assert!(check("http://example.com:8080/foo"));
         assert!(check("http://example.com:9090/foo")); // allowed by host-only entry
-        // Userinfo should not bypass (host match is distinct)
+                                                       // Userinfo should not bypass (host match is distinct)
         assert!(check("http://user:pass@example.com/foo"));
 
         // Subdomain match
@@ -515,7 +529,10 @@ mod tests {
         assert!(res.is_ok()); // The function should return Ok(ToolResult), not Err
         let tool_result = res.unwrap();
         assert!(!tool_result.ok); // But the ToolResult itself should indicate failure
-        assert_eq!(tool_result.result, json!({ "error": "http_get disabled by policy" }));
+        assert_eq!(
+            tool_result.result,
+            json!({ "error": "http_get disabled by policy" })
+        );
         assert_eq!(tool_result.error_type, Some("policy".to_string()));
 
         // Case 2: Enabled but not allowed
@@ -528,7 +545,10 @@ mod tests {
         assert!(res.is_ok()); // The function should return Ok(ToolResult), not Err
         let tool_result = res.unwrap();
         assert!(!tool_result.ok); // But the ToolResult itself should indicate failure
-        assert_eq!(tool_result.result, json!({ "error": "http_get blocked by allowlist" }));
+        assert_eq!(
+            tool_result.result,
+            json!({ "error": "http_get blocked by allowlist" })
+        );
         assert_eq!(tool_result.error_type, Some("policy".to_string()));
 
         // Case 3: Enabled and allowed
@@ -550,7 +570,10 @@ mod tests {
         assert!(res.is_ok()); // The function should return Ok(ToolResult), not Err
         let tool_result = res.unwrap();
         assert!(!tool_result.ok); // But the ToolResult itself should indicate failure
-        assert_eq!(tool_result.result, json!({ "error": "http_get blocked by allowlist" }));
+        assert_eq!(
+            tool_result.result,
+            json!({ "error": "http_get blocked by allowlist" })
+        );
         assert_eq!(tool_result.error_type, Some("policy".to_string()));
     }
 
@@ -600,5 +623,4 @@ mod tests {
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("division by zero"));
     }
-
 }

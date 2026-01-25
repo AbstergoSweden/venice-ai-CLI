@@ -4,9 +4,9 @@ mod cli;
 mod config;
 mod history;
 mod repl;
-mod stats;
 mod settings;
 mod slash;
+mod stats;
 mod tools;
 
 use anyhow::Result;

@@ -34,9 +34,7 @@ fn config_set_and_clear_api_key() {
     assert_eq!(api_key, Some("test-key"));
 
     let mut cmd = make_cmd(&config_dir, &data_dir);
-    cmd.args(["config", "clear", "api_key"])
-        .assert()
-        .success();
+    cmd.args(["config", "clear", "api_key"]).assert().success();
 
     let cfg = read_config(&config_dir);
     let api_key = cfg.get("api_key").and_then(|v| v.as_str());
@@ -52,14 +50,9 @@ fn config_sets_and_clears_nested_keys() {
     fs::create_dir_all(&data_dir).unwrap();
 
     let mut cmd = make_cmd(&config_dir, &data_dir);
-    cmd.args([
-        "config",
-        "set",
-        "include_venice_system_prompt",
-        "false",
-    ])
-    .assert()
-    .success();
+    cmd.args(["config", "set", "include_venice_system_prompt", "false"])
+        .assert()
+        .success();
 
     let mut cmd = make_cmd(&config_dir, &data_dir);
     cmd.args(["config", "set", "parallel_tool_calls", "false"])
@@ -72,9 +65,14 @@ fn config_sets_and_clears_nested_keys() {
         .success();
 
     let mut cmd = make_cmd(&config_dir, &data_dir);
-    cmd.args(["config", "set", "allowed_exec", "example.com, api.example.com"])
-        .assert()
-        .success();
+    cmd.args([
+        "config",
+        "set",
+        "allowed_exec",
+        "example.com, api.example.com",
+    ])
+    .assert()
+    .success();
 
     let mut cmd = make_cmd(&config_dir, &data_dir);
     cmd.args(["config", "set", "max_tool_loops", "7"])
@@ -111,10 +109,7 @@ fn config_sets_and_clears_nested_keys() {
         tp.get("allow_exec_tools").and_then(|v| v.as_bool()),
         Some(true)
     );
-    let allowed = tp
-        .get("allowed_exec")
-        .and_then(|v| v.as_array())
-        .unwrap();
+    let allowed = tp.get("allowed_exec").and_then(|v| v.as_array()).unwrap();
     let allowed: Vec<_> = allowed
         .iter()
         .filter_map(|v| v.as_str().map(|s| s.to_string()))
@@ -194,7 +189,10 @@ fn config_sets_and_clears_nested_keys() {
         .unwrap_or(0);
     assert_eq!(allowed_len, 0);
 
-    assert_eq!(cfg.get("max_tool_loops").and_then(|v| v.as_integer()), Some(12));
+    assert_eq!(
+        cfg.get("max_tool_loops").and_then(|v| v.as_integer()),
+        Some(12)
+    );
     assert_eq!(
         cfg.get("tool_exec_timeout_secs")
             .and_then(|v| v.as_integer()),

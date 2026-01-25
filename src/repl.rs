@@ -27,7 +27,7 @@ pub async fn run_repl(
     let mut policy = ToolRuntimePolicy::from_config(cfg);
     let mut editor = DefaultEditor::new()?;
     println!("Venice REPL. Type /exit to quit.");
-    println!("Slash: /help /init /settings [show|list|set|path] /system_prompt <text>|save|clear /character list|use|clear /model list|use /models refresh /tools list|on|off /history list|show|export /stats");
+    println!("Slash: /help /init /settings [show|list|set|path] /system_prompt <text>|save|clear /character list|use|set|clear /model list|use /models refresh /tools list|on|off /history list|show|export /stats");
 
     let mut convo = Uuid::new_v4();
     let mut resumed = false;
@@ -65,7 +65,7 @@ pub async fn run_repl(
                             println!("  /init");
                             println!("  /settings [show|list|set <key> <true|false>|path]");
                             println!("  /system_prompt <text>|save|clear");
-                            println!("  /character list|use|clear");
+                            println!("  /character list|use|set|clear");
                             println!("  /model list|use <id>");
                             println!("  /models refresh");
                             println!("  /tools list|on|off");
@@ -122,6 +122,7 @@ pub async fn run_repl(
                         Slash::CharacterUse(slug) => {
                             if slug.trim().is_empty() {
                                 println!("Usage: /character use <slug>");
+                                println!("Usage: /character set <slug>");
                             } else {
                                 cfg.venice_parameters.character_slug = Some(slug);
                                 let paths = ConfigPaths::discover()?;
@@ -242,6 +243,7 @@ pub async fn run_repl(
                         Slash::Unknown(x) => {
                             if x == "/character use" {
                                 println!("Usage: /character use <slug>");
+                                println!("Usage: /character set <slug>");
                             } else if x == "/model use" {
                                 println!("Usage: /model use <id>");
                             } else if x == "/history show" {

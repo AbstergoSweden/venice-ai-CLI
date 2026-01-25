@@ -8,8 +8,8 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
-use tokio::time::timeout;
 use std::time::Instant;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,9 +152,7 @@ pub async fn chat_one_shot(
     if let Some(c) = cache.as_ref() {
         c.ensure_schema()?;
         if convo_id.is_some() && c.convo_get(convo)?.is_none() {
-            eprintln!(
-                "conversation not found; creating new conversation with provided id"
-            );
+            eprintln!("conversation not found; creating new conversation with provided id");
         }
         let params = build_venice_parameters(cfg);
         c.convo_upsert_meta(
@@ -429,14 +427,14 @@ async fn run_tool_call(
         Ok(Ok(r)) => r,
         Ok(Err(e)) => ToolResult::handler_error(
             &e.to_string(),
-            Some(json!({ "tool_name": &tc.function.name }))
+            Some(json!({ "tool_name": &tc.function.name })),
         ),
         Err(_) => ToolResult::handler_error(
             "tool execution timed out",
             Some(json!({
                 "tool_name": &tc.function.name,
                 "timeout_seconds": timeout_secs
-            }))
+            })),
         ),
     };
 
@@ -488,9 +486,7 @@ struct StreamResult {
 async fn stream_chat(client: &VeniceClient, req: ChatRequest) -> Result<StreamResult> {
     let url = client.url("/chat/completions");
     let resp = client
-        .execute_with_retry(
-            client.client.post(url).json(&req)
-        )
+        .execute_with_retry(client.client.post(url).json(&req))
         .await?
         .error_for_status()?;
 

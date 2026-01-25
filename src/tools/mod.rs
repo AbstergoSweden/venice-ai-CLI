@@ -40,7 +40,7 @@ pub struct ToolResult {
     pub ok: bool,
     pub result: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub error_type: Option<String>,  // "policy" or "handler"
+    pub error_type: Option<String>, // "policy" or "handler"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_context: Option<Value>, // Additional context about the error
 }
@@ -147,7 +147,7 @@ impl ToolRegistry {
         } else {
             Ok(ToolResult::handler_error(
                 &format!("no tool handler registered for: {name}"),
-                Some(json!({"tool_name": name}))
+                Some(json!({"tool_name": name})),
             ))
         }
     }
