@@ -88,6 +88,10 @@ impl ToolRegistry {
         self.specs.clone()
     }
 
+    pub fn has_handler(&self, name: &str) -> bool {
+        self.handlers.contains_key(name)
+    }
+
     pub async fn execute(
         &self,
         policy: &ToolRuntimePolicy,
@@ -137,8 +141,15 @@ mod tests {
         // "calc" should not be duplicated, just replaced. "new_tool" should be added.
         assert_eq!(reg.specs.len(), initial_count + 1);
 
-        let calc = reg.specs.iter().find(|s| s.function.name == "calc").unwrap();
-        assert_eq!(calc.function.description.as_deref(), Some("Overridden description"));
+        let calc = reg
+            .specs
+            .iter()
+            .find(|s| s.function.name == "calc")
+            .unwrap();
+        assert_eq!(
+            calc.function.description.as_deref(),
+            Some("Overridden description")
+        );
 
         // Handler should still exist for calc (we didn't touch handlers)
         assert!(reg.handlers.contains_key("calc"));

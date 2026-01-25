@@ -2,6 +2,7 @@ use crate::api::chat::chat_one_shot;
 use crate::api::VeniceClient;
 use crate::cache::Cache;
 use crate::config::{Config, ConfigPaths};
+use crate::history::{self, ExportFormat};
 use crate::slash::{self, Slash};
 use crate::tools::{ToolRegistry, ToolRuntimePolicy};
 use anyhow::{anyhow, Result};
@@ -23,13 +24,25 @@ pub async fn run_repl(
     let mut policy = ToolRuntimePolicy::from_config(cfg);
     let mut editor = DefaultEditor::new()?;
     println!("Venice REPL. Type /exit to quit.");
-    println!("Slash: /init /settings /system_prompt /character list|use|clear /models refresh /tools on|off");
+    println!("Slash: /help /init /settings /system_prompt <text>|save|clear /character list|use|clear /models refresh /tools list|on|off /history list|show|export");
 
     let mut convo = Uuid::new_v4();
-    if !fresh {
-        if let Some(c) = cache.as_ref() {
+    let mut resumed = false;
+    if let Some(c) = cache.as_ref() {
+        if !fresh {
+            if let Some(id) = c.convo_latest()? {
+                convo = id;
+                resumed = true;
+            }
+        }
+        if !resumed {
             c.convo_create(convo, "repl")?;
         }
+    }
+    if resumed {
+        println!("Resumed conversation: {convo}");
+    } else if fresh {
+        println!("New conversation: {convo}");
     }
     loop {
         match editor.readline("venice> ") {
@@ -43,6 +56,17 @@ pub async fn run_repl(
                 if trimmed.starts_with('/') {
                     match slash::parse(trimmed) {
                         Slash::Exit => break,
+                        Slash::Help => {
+                            println!("Commands:");
+                            println!("  /help");
+                            println!("  /init");
+                            println!("  /settings");
+                            println!("  /system_prompt <text>|save|clear");
+                            println!("  /character list|use|clear");
+                            println!("  /models refresh");
+                            println!("  /tools list|on|off");
+                            println!("  /history list|show|export");
+                        }
                         Slash::Init => {
                             convo = Uuid::new_v4();
                             if let Some(c) = cache.as_ref() {
@@ -55,9 +79,16 @@ pub async fn run_repl(
                         }
                         Slash::SystemPrompt(s) => {
                             cfg.system_prompt = if s.trim().is_empty() { None } else { Some(s) };
+                            println!("System prompt updated for this session.");
+                        }
+                        Slash::SystemPromptSave => {
                             let paths = ConfigPaths::discover()?;
                             cfg.save(&paths)?;
-                            println!("System prompt updated.");
+                            println!("System prompt saved.");
+                        }
+                        Slash::SystemPromptClear => {
+                            cfg.system_prompt = None;
+                            println!("System prompt cleared for this session.");
                         }
                         Slash::CharacterList => {
                             if let Some(c) = cache.as_deref_mut() {
@@ -90,6 +121,27 @@ pub async fn run_repl(
                                 println!("cache disabled; cannot store models");
                             }
                         }
+                        Slash::ToolsList => {
+                            let specs = tools.specs();
+                            if specs.is_empty() {
+                                println!("No tools available.");
+                            } else {
+                                for spec in specs {
+                                    let name = spec.function.name;
+                                    let desc = spec.function.description.unwrap_or_default();
+                                    let kind = if tools.has_handler(&name) {
+                                        "builtin"
+                                    } else {
+                                        "declared-only"
+                                    };
+                                    if desc.is_empty() {
+                                        println!("{name}\t{kind}");
+                                    } else {
+                                        println!("{name}\t{kind}\t{desc}");
+                                    }
+                                }
+                            }
+                        }
                         Slash::ToolsOn => {
                             cfg.tool_policy.enable_tool_loop = true;
                             policy.enable_tool_loop = true;
@@ -104,8 +156,42 @@ pub async fn run_repl(
                             cfg.save(&paths)?;
                             println!("Tool loop disabled.");
                         }
+                        Slash::HistoryList => {
+                            if let Some(c) = cache.as_deref() {
+                                history::print_history_list(c)?;
+                            } else {
+                                println!("cache disabled; history unavailable");
+                            }
+                        }
+                        Slash::HistoryShow(id) => {
+                            if let Some(c) = cache.as_deref() {
+                                history::print_history_show(c, &id)?;
+                            } else {
+                                println!("cache disabled; history unavailable");
+                            }
+                        }
+                        Slash::HistoryExport { id, format } => {
+                            if let Some(c) = cache.as_deref() {
+                                let fmt = format
+                                    .as_deref()
+                                    .and_then(ExportFormat::parse)
+                                    .unwrap_or(ExportFormat::Json);
+                                let out = history::export_history(c, &id, fmt)?;
+                                println!("{out}");
+                            } else {
+                                println!("cache disabled; history unavailable");
+                            }
+                        }
                         Slash::Unknown(x) => {
-                            println!("Unknown slash command: {x}");
+                            if x == "/character use" {
+                                println!("Usage: /character use <slug>");
+                            } else if x == "/history show" {
+                                println!("Usage: /history show <conversation_id>");
+                            } else if x == "/history export" {
+                                println!("Usage: /history export <conversation_id> [json|md]");
+                            } else {
+                                println!("Unknown slash command: {x}");
+                            }
                         }
                     }
                     continue;
@@ -119,6 +205,7 @@ pub async fn run_repl(
                     tools,
                     &policy,
                     &cfg.default_model,
+                    "repl",
                     trimmed,
                     false,
                     Some(&convo.to_string()),

@@ -86,13 +86,15 @@ fn non_stream_tool_loop_executes_tools() {
         .env("XDG_CONFIG_HOME", temp.path().join("config"))
         .env("XDG_DATA_HOME", temp.path().join("data"));
 
-    cmd.assert().success().stdout(contains("Final: 4"));
+    cmd.assert()
+        .success()
+        .stdout(contains("Final: 4"));
 
     let requests = rt
         .block_on(async { server.received_requests().await })
         .expect("wiremock did not record any requests");
     assert!(requests.len() >= 2, "expected at least 2 requests");
-    
+
     let second_req: Value = serde_json::from_slice(&requests[1].body).unwrap();
     let messages = second_req
         .get("messages")
@@ -103,7 +105,7 @@ fn non_stream_tool_loop_executes_tools() {
         .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("tool"))
         .expect("tool message");
     assert_eq!(tool_msg.get("name").and_then(|n| n.as_str()), Some("calc"));
-    
+
     let value = tool_msg
         .get("content")
         .and_then(|c| c.get("result"))
@@ -180,17 +182,29 @@ fn tool_failure_reports_error_to_llm() {
         .env("XDG_CONFIG_HOME", temp.path().join("config"))
         .env("XDG_DATA_HOME", temp.path().join("data"));
 
-    cmd.assert().success().stdout(contains("I encountered an error"));
+    cmd.assert()
+        .success()
+        .stdout(contains("I encountered an error"));
 
     let requests = rt
         .block_on(async { server.received_requests().await })
         .expect("wiremock did not record any requests");
-    
+
     assert!(requests.len() >= 2);
     let second_req: Value = serde_json::from_slice(&requests[1].body).unwrap();
-    let tool_msg = second_req.get("messages").and_then(|m| m.as_array()).unwrap()
-        .iter().find(|m| m.get("role").and_then(|r| r.as_str()) == Some("tool")).unwrap();
-    
-    let ok = tool_msg.get("content").unwrap().get("ok").and_then(|b| b.as_bool()).unwrap();
-    assert_eq!(ok, false);
+    let tool_msg = second_req
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .unwrap()
+        .iter()
+        .find(|m| m.get("role").and_then(|r| r.as_str()) == Some("tool"))
+        .unwrap();
+
+    let ok = tool_msg
+        .get("content")
+        .unwrap()
+        .get("ok")
+        .and_then(|b| b.as_bool())
+        .unwrap();
+    assert!(!ok);
 }

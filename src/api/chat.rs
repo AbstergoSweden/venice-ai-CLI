@@ -108,6 +108,7 @@ pub async fn chat_one_shot(
     tools: &ToolRegistry,
     policy: &ToolRuntimePolicy,
     model: &str,
+    convo_title: &str,
     user_message: &str,
     stream: bool,
     convo_id: Option<&str>,
@@ -120,6 +121,14 @@ pub async fn chat_one_shot(
 
     if let Some(c) = cache.as_ref() {
         c.ensure_schema()?;
+        let params = build_venice_parameters(cfg);
+        c.convo_upsert_meta(
+            convo,
+            convo_title,
+            Some(model.to_string()),
+            Some(params.to_string()),
+            cfg.venice_parameters.character_slug.clone(),
+        )?;
     }
 
     let mut messages: Vec<Message> = vec![];
@@ -297,12 +306,7 @@ fn build_request(
     stream: bool,
 ) -> Result<ChatRequest> {
     let tools_vec = tools.specs();
-    let venice_parameters = json!({
-        "include_venice_system_prompt": cfg.venice_parameters.include_venice_system_prompt,
-        "parallel_tool_calls": cfg.venice_parameters.parallel_tool_calls,
-        "character_slug": cfg.venice_parameters.character_slug,
-        "prompt_cache_key": cfg.venice_parameters.prompt_cache_key,
-    });
+    let venice_parameters = build_venice_parameters(cfg);
 
     Ok(ChatRequest {
         model: model.to_string(),
@@ -315,6 +319,15 @@ fn build_request(
         tool_choice: None,
         stream: Some(stream),
         venice_parameters: Some(venice_parameters),
+    })
+}
+
+fn build_venice_parameters(cfg: &Config) -> Value {
+    json!({
+        "include_venice_system_prompt": cfg.venice_parameters.include_venice_system_prompt,
+        "parallel_tool_calls": cfg.venice_parameters.parallel_tool_calls,
+        "character_slug": cfg.venice_parameters.character_slug,
+        "prompt_cache_key": cfg.venice_parameters.prompt_cache_key,
     })
 }
 

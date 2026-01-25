@@ -53,21 +53,87 @@ Start a one-shot chat:
 venice chat "hello from rust"
 ```
 
+Resume a conversation:
+
+```bash
+venice chat --resume <id> "continue"
+```
+
 Start an interactive REPL with slash commands:
 
 ```bash
 venice repl
 ```
 
+Start a fresh REPL session (new conversation even if history exists):
+
+```bash
+venice repl --fresh
+```
+
 ### Slash Commands (REPL)
 
 - `/init`: Start a new conversation (new cache thread)
+- `/help`: Show available slash commands
 - `/settings`: Show current settings
+- `/system_prompt <text>`: Set system prompt for this session
+- `/system_prompt save`: Persist current system prompt to config
+- `/system_prompt clear`: Clear session prompt
 - `/character list`: List available characters
 - `/character use <slug>`: Set character
 - `/models refresh`: Fetch latest models
+- `/tools list`: List available tools
 - `/tools on|off`: Enable/disable tool loop
+- `/history list|show|export`: Inspect cached conversations
 - `/exit`: Quit
+
+### Tools
+
+List available tool specs:
+
+```bash
+venice tools list
+```
+
+### History
+
+List cached conversations:
+
+```bash
+venice history list
+```
+
+Show a conversation:
+
+```bash
+venice history show <id>
+```
+
+Export a conversation:
+
+```bash
+venice history export <id> --format json
+```
+
+### Config
+
+Show config (redacted):
+
+```bash
+venice config show
+```
+
+Update config:
+
+```bash
+venice config set default_model venice-uncensored
+```
+
+Clear config keys:
+
+```bash
+venice config clear system_prompt
+```
 
 ## Development
 

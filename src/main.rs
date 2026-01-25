@@ -2,6 +2,7 @@ mod api;
 mod cache;
 mod cli;
 mod config;
+mod history;
 mod repl;
 mod slash;
 mod tools;

@@ -22,13 +22,7 @@ This list consolidates correctness, security, UX, docs, and maintenance gaps fou
 
 ## P2 — UX / feature parity with AGENTS.md
 
-- [ ] Clarify `--fresh` REPL semantics (docs + behavior) and add a regression test. (`src/repl.rs`, `README.md`, `tests/`)
-- [ ] Implement `/help` and a `venice tools list` command (built-ins + loaded tools). (`src/slash.rs`, `src/repl.rs`, `src/cli.rs`)
-- [ ] Add history commands: `venice history list|show|export` and a `/history` slash command. (`src/cli.rs`, `src/repl.rs`, `src/cache/sqlite.rs`)
-- [ ] Add `venice chat --resume <id>` alias to `--convo` for discoverability. (`src/cli.rs`, `README.md`)
-- [ ] Store model + parameters + character slug alongside cached messages (per AGENTS.md). (`src/cache/sqlite.rs`, `src/api/chat.rs`)
-- [ ] Add a `venice config` command to safely edit/view config. (`src/cli.rs`, `src/config.rs`, `README.md`)
-- [ ] Make `/system_prompt` session-scoped by default; require explicit save. (`src/repl.rs`, `src/slash.rs`, `README.md`)
+- [x] Implemented REPL `--fresh` semantics + tests, `/help`, tools list, history commands, `--resume` alias, config command, session-scoped system prompt, and conversation metadata storage. (2026-01-25)
 
 ## P3 — Quality / maintainability
 

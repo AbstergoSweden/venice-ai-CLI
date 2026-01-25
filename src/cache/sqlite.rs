@@ -9,6 +9,26 @@ pub struct Cache {
     conn: Connection,
 }
 
+#[derive(Debug, Clone)]
+pub struct ConversationSummary {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    pub model: Option<String>,
+    pub character_slug: Option<String>,
+    pub message_count: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConversationRecord {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    pub model: Option<String>,
+    pub parameters_json: Option<String>,
+    pub character_slug: Option<String>,
+}
+
 impl Cache {
     pub fn open(paths: &crate::config::ConfigPaths) -> Result<Self> {
         let db = paths.data_dir.join("cache.db");
@@ -26,7 +46,10 @@ impl Cache {
             CREATE TABLE IF NOT EXISTS conversations (
               id TEXT PRIMARY KEY,
               title TEXT NOT NULL,
-              created_at TEXT NOT NULL
+              created_at TEXT NOT NULL,
+              model TEXT,
+              parameters_json TEXT,
+              character_slug TEXT
             );
 
             CREATE TABLE IF NOT EXISTS messages (
@@ -54,7 +77,29 @@ impl Cache {
             );
             "#,
         )?;
+        self.ensure_conversations_columns()?;
         self.ensure_messages_tool_calls_column()?;
+        Ok(())
+    }
+
+    fn ensure_conversations_columns(&self) -> Result<()> {
+        let ensure_column = |sql: &str| -> Result<()> {
+            match self.conn.execute(sql, []) {
+                Ok(_) => Ok(()),
+                Err(rusqlite::Error::SqliteFailure(err, msg)) => {
+                    let message = msg.as_deref().unwrap_or("");
+                    if message.contains("duplicate column name") {
+                        Ok(())
+                    } else {
+                        Err(rusqlite::Error::SqliteFailure(err, msg).into())
+                    }
+                }
+                Err(e) => Err(e.into()),
+            }
+        };
+        ensure_column("ALTER TABLE conversations ADD COLUMN model TEXT")?;
+        ensure_column("ALTER TABLE conversations ADD COLUMN parameters_json TEXT")?;
+        ensure_column("ALTER TABLE conversations ADD COLUMN character_slug TEXT")?;
         Ok(())
     }
 
@@ -95,6 +140,88 @@ impl Cache {
             params![id.to_string(), title, now],
         )?;
         Ok(())
+    }
+
+    pub fn convo_upsert_meta(
+        &self,
+        id: Uuid,
+        title: &str,
+        model: Option<String>,
+        parameters_json: Option<String>,
+        character_slug: Option<String>,
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT OR IGNORE INTO conversations (id, title, created_at) VALUES (?1, ?2, ?3)",
+            params![id.to_string(), title, now],
+        )?;
+        self.conn.execute(
+            "UPDATE conversations
+             SET model = ?2,
+                 parameters_json = ?3,
+                 character_slug = ?4
+             WHERE id = ?1",
+            params![id.to_string(), model, parameters_json, character_slug],
+        )?;
+        Ok(())
+    }
+
+    pub fn convo_latest(&self) -> Result<Option<Uuid>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM conversations ORDER BY datetime(created_at) DESC, rowid DESC LIMIT 1",
+        )?;
+        let mut rows = stmt.query([])?;
+        if let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            Ok(Uuid::parse_str(&id).ok())
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn convo_list(&self) -> Result<Vec<ConversationSummary>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.id, c.title, c.created_at, c.model, c.character_slug, COUNT(m.id) as message_count
+             FROM conversations c
+             LEFT JOIN messages m ON m.conversation_id = c.id
+             GROUP BY c.id, c.title, c.created_at, c.model, c.character_slug
+             ORDER BY datetime(c.created_at) DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(ConversationSummary {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                created_at: row.get(2)?,
+                model: row.get(3)?,
+                character_slug: row.get(4)?,
+                message_count: row.get(5)?,
+            })
+        })?;
+        let mut out = vec![];
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn convo_get(&self, id: Uuid) -> Result<Option<ConversationRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, created_at, model, parameters_json, character_slug
+             FROM conversations WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(params![id.to_string()])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(ConversationRecord {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                created_at: row.get(2)?,
+                model: row.get(3)?,
+                parameters_json: row.get(4)?,
+                character_slug: row.get(5)?,
+            }))
+        } else {
+            Ok(None)
+        }
     }
 
     pub fn message_put(&self, convo: Uuid, msg: &Message) -> Result<()> {

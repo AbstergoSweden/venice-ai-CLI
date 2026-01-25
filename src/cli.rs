@@ -1,6 +1,7 @@
 use crate::api::VeniceClient;
 use crate::cache::Cache;
 use crate::config::{Config, ConfigPaths};
+use crate::history::{self, ExportFormat};
 use crate::repl::run_repl;
 use crate::tools::{ToolRegistry, ToolRuntimePolicy};
 use anyhow::{anyhow, Result};
@@ -50,7 +51,7 @@ pub enum Command {
         stream: bool,
 
         /// Continue an existing conversation by ID (UUID)
-        #[arg(long)]
+        #[arg(long, alias = "resume")]
         convo: Option<String>,
     },
 
@@ -78,6 +79,24 @@ pub enum Command {
 
     /// Clear local cache database
     CacheClear,
+
+    /// Tools: list available tool specs
+    Tools {
+        #[command(subcommand)]
+        cmd: ToolsCmd,
+    },
+
+    /// History: list/show/export cached conversations
+    History {
+        #[command(subcommand)]
+        cmd: HistoryCmd,
+    },
+
+    /// Config: show/edit settings safely
+    Config {
+        #[command(subcommand)]
+        cmd: ConfigCmd,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -95,6 +114,32 @@ pub enum CharactersCmd {
     Clear,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum ToolsCmd {
+    List,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum HistoryCmd {
+    List,
+    Show {
+        id: String,
+    },
+    Export {
+        id: String,
+        #[arg(long, default_value = "json")]
+        format: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigCmd {
+    Show,
+    Path,
+    Set { key: String, value: String },
+    Clear { key: String },
+}
+
 pub async fn run(args: Args) -> Result<()> {
     let paths = ConfigPaths::discover()?;
     let mut cfg = Config::load_or_create(&paths)?;
@@ -106,7 +151,14 @@ pub async fn run(args: Args) -> Result<()> {
         cfg.api_key = Some(k);
     }
 
-    let requires_api_key = !matches!(args.cmd, Command::Settings | Command::CacheClear);
+    let requires_api_key = !matches!(
+        args.cmd,
+        Command::Settings
+            | Command::CacheClear
+            | Command::Tools { .. }
+            | Command::History { .. }
+            | Command::Config { .. }
+    );
     if requires_api_key && cfg.api_key.is_none() {
         return Err(anyhow!(
             "missing API key: set VENICE_API_KEY or configure api_key in {}",
@@ -147,6 +199,7 @@ pub async fn run(args: Args) -> Result<()> {
                 &tool_registry,
                 &policy,
                 &model,
+                "session",
                 &message,
                 stream,
                 convo.as_deref(),
@@ -203,5 +256,105 @@ pub async fn run(args: Args) -> Result<()> {
                 Ok(())
             }
         }
+        Command::Tools { cmd } => match cmd {
+            ToolsCmd::List => {
+                let specs = tool_registry.specs();
+                if specs.is_empty() {
+                    println!("No tools available.");
+                    return Ok(());
+                }
+                for spec in specs {
+                    let name = spec.function.name;
+                    let desc = spec.function.description.unwrap_or_default();
+                    let kind = if tool_registry.has_handler(&name) {
+                        "builtin"
+                    } else {
+                        "declared-only"
+                    };
+                    if desc.is_empty() {
+                        println!("{name}\t{kind}");
+                    } else {
+                        println!("{name}\t{kind}\t{desc}");
+                    }
+                }
+                Ok(())
+            }
+        },
+        Command::History { cmd } => {
+            let cache = cache.ok_or_else(|| anyhow!("history requires cache enabled"))?;
+            match cmd {
+                HistoryCmd::List => history::print_history_list(&cache),
+                HistoryCmd::Show { id } => history::print_history_show(&cache, &id),
+                HistoryCmd::Export { id, format } => {
+                    let fmt = ExportFormat::parse(&format).ok_or_else(|| anyhow!("bad format"))?;
+                    let out = history::export_history(&cache, &id, fmt)?;
+                    println!("{out}");
+                    Ok(())
+                }
+            }
+        }
+        Command::Config { cmd } => match cmd {
+            ConfigCmd::Show => {
+                println!("{}", cfg.redacted_pretty_toml()?);
+                Ok(())
+            }
+            ConfigCmd::Path => {
+                println!("{}", paths.config_file.display());
+                Ok(())
+            }
+            ConfigCmd::Set { key, value } => {
+                apply_config_set(&mut cfg, &key, &value)?;
+                cfg.save(&paths)?;
+                println!("Config updated: {key}");
+                Ok(())
+            }
+            ConfigCmd::Clear { key } => {
+                apply_config_clear(&mut cfg, &key)?;
+                cfg.save(&paths)?;
+                println!("Config cleared: {key}");
+                Ok(())
+            }
+        },
+    }
+}
+
+fn apply_config_set(cfg: &mut Config, key: &str, value: &str) -> Result<()> {
+    match key {
+        "base_url" => cfg.base_url = value.to_string(),
+        "default_model" => cfg.default_model = value.to_string(),
+        "system_prompt" => cfg.system_prompt = Some(value.to_string()),
+        "character_slug" => cfg.venice_parameters.character_slug = Some(value.to_string()),
+        "models_ttl_hours" => {
+            cfg.models_ttl_hours = value
+                .parse()
+                .map_err(|_| anyhow!("models_ttl_hours must be an integer"))?
+        }
+        "tool_loop" => {
+            cfg.tool_policy.enable_tool_loop = parse_bool(value)?;
+        }
+        "allow_exec_tools" => {
+            cfg.tool_policy.allow_exec_tools = parse_bool(value)?;
+        }
+        "prompt_cache_key" => cfg.venice_parameters.prompt_cache_key = Some(value.to_string()),
+        _ => return Err(anyhow!("unsupported config key: {key}")),
+    }
+    Ok(())
+}
+
+fn apply_config_clear(cfg: &mut Config, key: &str) -> Result<()> {
+    match key {
+        "system_prompt" => cfg.system_prompt = None,
+        "character_slug" => cfg.venice_parameters.character_slug = None,
+        "prompt_cache_key" => cfg.venice_parameters.prompt_cache_key = None,
+        _ => return Err(anyhow!("unsupported config key: {key}")),
+    }
+    Ok(())
+}
+
+fn parse_bool(value: &str) -> Result<bool> {
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Ok(true),
+        "false" | "0" | "no" | "off" => Ok(false),
+        _ => Err(anyhow!("expected boolean (true/false)")),
     }
 }

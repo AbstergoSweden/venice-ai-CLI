@@ -160,13 +160,13 @@ fn is_url_allowed(url: &reqwest::Url, allowlist: &[String]) -> bool {
             let suffix = suffix.to_lowercase();
             host.ends_with(&format!(".{}", suffix))
         } else if let Some(suffix) = entry.strip_prefix('.') {
-             // .trusted.com behavior (same as *.)
-             let suffix = suffix.to_lowercase();
-             host.ends_with(&format!(".{}", suffix))
+            // .trusted.com behavior (same as *.)
+            let suffix = suffix.to_lowercase();
+            host.ends_with(&format!(".{}", suffix))
         } else {
-             // Exact host match
-             let entry = entry.to_lowercase();
-             host == entry
+            // Exact host match
+            let entry = entry.to_lowercase();
+            host == entry
         }
     })
 }
@@ -320,10 +320,10 @@ mod tests {
         assert!(check("http://example.com/foo"));
         // Userinfo should not bypass (host match is distinct)
         assert!(check("http://user:pass@example.com/foo"));
-        
+
         // Subdomain match
         assert!(check("http://api.trusted.com/v1"));
-        
+
         // Prefix match
         assert!(check("https://secure.site/data"));
 
@@ -331,16 +331,16 @@ mod tests {
         assert!(!check("http://evil.com"));
         assert!(!check("http://eviltrusted.com")); // Boundary check
         assert!(!check("http://insecure.site"));
-        
+
         // Private IP blocking
         fn check_ip(ip: &str, allow: bool) {
-             let url = format!("http://{}", ip);
-             let p = reqwest::Url::parse(&url).unwrap();
-             // Even if we explicitly allow it in list, current logic blocks private IPs generally.
-             // If we wanted to allow them via explicit list, we'd need to check list BEFORE private check.
-             // Updated logic: Blocks private IPs unconditionally for safety per plan.
-             let list = vec![ip.to_string()]; 
-             assert_eq!(is_url_allowed(&p, &list), allow);
+            let url = format!("http://{}", ip);
+            let p = reqwest::Url::parse(&url).unwrap();
+            // Even if we explicitly allow it in list, current logic blocks private IPs generally.
+            // If we wanted to allow them via explicit list, we'd need to check list BEFORE private check.
+            // Updated logic: Blocks private IPs unconditionally for safety per plan.
+            let list = vec![ip.to_string()];
+            assert_eq!(is_url_allowed(&p, &list), allow);
         }
 
         check_ip("127.0.0.1", false);
@@ -395,24 +395,27 @@ mod tests {
         // So this test case needs to expect failure OR we need to relax the logic for the test context?
         // Or we use a public IP in the test (cant rely on network).
         // Let's modify the test to verify it IS blocked because it is local, OR
-        // allow local IPs if explicitly listed? 
+        // allow local IPs if explicitly listed?
         // The prompt asked to block private IPs "even when allowlisted".
         // So this test case SHOULD fail unless we change the requirement.
-        
+
         let policy_allowed = ToolRuntimePolicy {
             enable_tool_loop: true,
             allow_exec_tools: true,
-            allowed_exec: vec![mock_server.uri()], 
+            allowed_exec: vec![mock_server.uri()],
         };
         let res = http_get(&policy_allowed, args).await;
-        
+
         // Expect BLOCK due to loopback protection if mock server is on loopback
         if mock_server.address().ip().is_loopback() {
-             assert!(res.is_err());
-             assert_eq!(res.unwrap_err().to_string(), "http_get blocked by allowlist");
+            assert!(res.is_err());
+            assert_eq!(
+                res.unwrap_err().to_string(),
+                "http_get blocked by allowlist"
+            );
         } else {
-             // If wiremock binds to something else, might pass?
-             // usually it binds 127.0.0.1.
+            // If wiremock binds to something else, might pass?
+            // usually it binds 127.0.0.1.
         }
     }
 }
