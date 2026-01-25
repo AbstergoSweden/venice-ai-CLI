@@ -13,7 +13,7 @@ This repository ships a Homebrew formula at `packaging/homebrew/venice.rb` for m
 The formula references the GitHub Release tarball and its SHA256. For `v0.1.0` the values are:
 
 - URL: `https://github.com/AbstergoSweden/venice-ai-CLI/releases/download/v0.1.0/venice-v0.1.0-aarch64-apple-darwin.tar.gz`
-- SHA256: `10f5b6a17ed2e7499a705c5cf5e1b60d92886897b08468827956cc790a22de26`
+- SHA256: `683ff1fc7f78d42ac9f2b32e33970d1f666d069e48209d9747fc8b117693f67d`
 
 After publishing a new release, update `version`, `url`, and `sha256` in the formula to match the new release asset, then commit and push to the tap repository.
 

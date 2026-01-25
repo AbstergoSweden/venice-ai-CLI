@@ -3,7 +3,7 @@ class Venice < Formula
   homepage "https://github.com/AbstergoSweden/venice-ai-CLI"
   version "0.1.0"
   url "https://github.com/AbstergoSweden/venice-ai-CLI/releases/download/v0.1.0/venice-v0.1.0-aarch64-apple-darwin.tar.gz"
-  sha256 "10f5b6a17ed2e7499a705c5cf5e1b60d92886897b08468827956cc790a22de26"
+  sha256 "683ff1fc7f78d42ac9f2b32e33970d1f666d069e48209d9747fc8b117693f67d"
   license "MIT"
 
   depends_on arch: :arm64
