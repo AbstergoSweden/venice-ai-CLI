@@ -12,10 +12,20 @@ pub struct ConfigPaths {
 
 impl ConfigPaths {
     pub fn discover() -> Result<Self> {
-        let proj = ProjectDirs::from("ai", "venice", "venice-cli")
-            .context("failed to resolve config directories")?;
-        let config_dir = proj.config_dir().to_path_buf();
-        let data_dir = proj.data_local_dir().to_path_buf();
+        let (config_dir, data_dir) = if let (Ok(c), Ok(d)) = (
+            std::env::var("VENICE_CONFIG_DIR"),
+            std::env::var("VENICE_DATA_DIR"),
+        ) {
+            (PathBuf::from(c), PathBuf::from(d))
+        } else {
+            let proj = ProjectDirs::from("ai", "venice", "venice-cli")
+                .context("failed to resolve config directories")?;
+            (
+                proj.config_dir().to_path_buf(),
+                proj.data_local_dir().to_path_buf(),
+            )
+        };
+
         fs::create_dir_all(&config_dir)?;
         fs::create_dir_all(&data_dir)?;
         Ok(Self {

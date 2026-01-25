@@ -128,9 +128,9 @@ fn is_url_allowed(host: &str, url: &str, allowlist: &[String]) -> bool {
         if entry.starts_with("http://") || entry.starts_with("https://") {
             url.starts_with(entry)
         } else if let Some(suffix) = entry.strip_prefix("*.") {
-            host.ends_with(suffix)
+            host == suffix || host.ends_with(&format!(".{suffix}"))
         } else if let Some(suffix) = entry.strip_prefix('.') {
-            host.ends_with(suffix)
+            host.ends_with(&format!(".{suffix}")) || host == suffix
         } else {
             host == entry
         }
@@ -259,4 +259,85 @@ fn eval_rpn(rpn: &[Tok]) -> Result<f64> {
         return Err(anyhow!("bad expression"));
     }
     Ok(st[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::ToolRuntimePolicy;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn test_is_url_allowed() {
+        let allowlist = vec![
+            "example.com".to_string(),
+            "*.trusted.com".to_string(),
+            "https://secure.site".to_string(),
+        ];
+
+        // Exact match
+        assert!(is_url_allowed("example.com", "http://example.com/foo", &allowlist));
+        // Subdomain match
+        assert!(is_url_allowed("api.trusted.com", "http://api.trusted.com/v1", &allowlist));
+        // Prefix match
+        assert!(is_url_allowed("secure.site", "https://secure.site/data", &allowlist));
+        // Wildcard match for root (user usually expects this)
+        assert!(is_url_allowed("trusted.com", "http://trusted.com", &allowlist));
+
+        // Failures
+        assert!(!is_url_allowed("evil.com", "http://evil.com", &allowlist));
+        assert!(!is_url_allowed("eviltrusted.com", "http://eviltrusted.com", &allowlist)); // Boundary check
+        assert!(!is_url_allowed("insecure.site", "http://insecure.site", &allowlist));
+        }
+
+    #[tokio::test]
+    async fn test_http_get_policy() {
+        // Start a mock server
+        let mock_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/data"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("OK"))
+            .mount(&mock_server)
+            .await;
+
+        let server_url = format!("{}/data", mock_server.uri());
+
+        // Case 1: Disabled globally
+        let policy_disabled = ToolRuntimePolicy {
+            enable_tool_loop: true,
+            allow_exec_tools: false,
+            allowed_exec: vec![],
+        };
+        let (_, handlers) = builtins();
+        let http_get = handlers.get("http_get").unwrap();
+
+        let args = json!({ "url": server_url });
+        let res = http_get(&policy_disabled, args.clone()).await;
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err().to_string(), "http_get disabled by policy");
+
+        // Case 2: Enabled but not allowed
+        let policy_enabled_blocked = ToolRuntimePolicy {
+            enable_tool_loop: true,
+            allow_exec_tools: true,
+            allowed_exec: vec!["google.com".to_string()],
+        };
+        let res = http_get(&policy_enabled_blocked, args.clone()).await;
+        assert!(res.is_err());
+        assert_eq!(res.unwrap_err().to_string(), "http_get blocked by allowlist");
+
+        // Case 3: Enabled and allowed
+        // We need to allow the specific IP/port of the mock server
+        let policy_allowed = ToolRuntimePolicy {
+            enable_tool_loop: true,
+            allow_exec_tools: true,
+            allowed_exec: vec![mock_server.uri()], // starts_with match
+        };
+        let res = http_get(&policy_allowed, args).await;
+        assert!(res.is_ok());
+        let val = res.unwrap().result;
+        assert_eq!(val["status"], 200);
+        assert_eq!(val["body"], "OK");
+    }
 }
