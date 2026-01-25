@@ -12,6 +12,7 @@
 - `cargo fmt` — format with repo `rustfmt.toml`; required before PRs.
 - `cargo clippy -- -D warnings` — CI parity lint gate.
 - `cargo test` — run unit + integration suites; use `cargo test smoke` to iterate on the CLI happy-path test.
+- `cargo build --locked` — verify lockfile and build deterministically (CI parity).
 - `scripts/update_openapi.sh` — refresh Swagger + generated docs when upstream API changes.
 
 ## Coding Style & Naming Conventions
@@ -33,6 +34,12 @@
 ## Security & Configuration Tips
 - Never commit secrets. Supply `VENICE_API_KEY` via env var (preferred) or `~/.config/venice-cli/config.toml`; the SQLite cache lives in `~/.local/share/venice-cli/cache.db` and should stay local.
 - External command execution is off by default; keep tool allowlists tight (including `http_get`) and document new tool capabilities in `docs/SECURITY.md`.
+
+## Release & Distribution
+- Tag releases as `vX.Y.Z` to trigger `.github/workflows/release.yml`.
+- Release assets are named like `venice-v0.1.0-aarch64-apple-darwin.tar.gz` (macOS/Linux) and `venice-v0.1.0-x86_64-pc-windows-msvc.zip` (Windows), with matching `.sha256` files.
+- Installer script lives at `scripts/install.sh` and expects GitHub Releases assets + checksums.
+- Homebrew formula source lives at `packaging/homebrew/venice.rb`; tap instructions are in `docs/HOMEBREW_TAP.md`.
 
 ## Architecture Notes
 - Async runtime: Tokio; HTTP: reqwest with rustls; persistence: rusqlite; terminal UX: crossterm + rustyline.

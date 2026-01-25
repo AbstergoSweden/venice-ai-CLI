@@ -20,10 +20,36 @@ A **ship-ready** Rust-based CLI for [Venice.ai](https://venice.ai).: chat comple
 
 ## Installation
 
-### From Source
+### GitHub Releases (manual)
+
+Download the correct archive from GitHub Releases and unzip it. Binaries are named like `venice-v0.1.0-aarch64-apple-darwin.tar.gz` (macOS/Linux) or `venice-v0.1.0-x86_64-pc-windows-msvc.zip` (Windows). The executable inside is always `venice`.
+
+### Script (macOS/Linux)
 
 ```bash
-cargo build --release
+curl -fsSL https://raw.githubusercontent.com/AbstergoSweden/venice-ai-CLI/main/scripts/install.sh | bash
+```
+
+By default this installs to `~/.local/bin`. Override with `INSTALL_DIR`:
+
+```bash
+INSTALL_DIR="$HOME/bin" curl -fsSL https://raw.githubusercontent.com/AbstergoSweden/venice-ai-CLI/main/scripts/install.sh | bash
+```
+
+### Homebrew (tap)
+
+See `docs/HOMEBREW_TAP.md` for tap setup and formula updates. The included formula targets macOS arm64; Intel Macs can use the install script or `cargo install`.
+
+### Cargo (source build)
+
+```bash
+cargo install --git https://github.com/AbstergoSweden/venice-ai-CLI.git --bin venice --locked
+```
+
+### From Source (local build)
+
+```bash
+cargo build --release --locked
 ./target/release/venice --help
 ```
 
@@ -40,6 +66,12 @@ Set `VENICE_API_KEY` in your environment (recommended) or set `api_key` in `~/.c
 ## Usage
 
 ### Quick Start
+
+Set `VENICE_API_KEY` in your environment, then run:
+
+```bash
+venice repl
+```
 
 List models (auto-caches results):
 
@@ -80,7 +112,7 @@ venice repl --fresh
 - `/system_prompt save`: Persist current system prompt to config
 - `/system_prompt clear`: Clear session prompt
 - `/character list`: List available characters
-- `/character use venice-mentor`: Set character
+- `/character set venice-mentor`: Set character
 - `/model list`: List available models
 - `/model use venice-uncensored`: Set default model
 - `/models refresh`: Fetch latest models
@@ -221,6 +253,29 @@ cargo test
 
 # Run linter
 cargo clippy -- -D warnings
+```
+
+## Troubleshooting
+
+### Model refresh caching
+
+The CLI caches models and characters in the local SQLite DB. Use `/models refresh` or `venice models refresh` to force a fetch. To make every call refresh, set the TTL to `0`:
+
+```bash
+venice config set models_ttl_hours 0
+venice config set characters_ttl_hours 0
+```
+
+### Where the cache lives
+
+The cache database is stored at `~/.local/share/venice-cli/cache.db` (or `$VENICE_DATA_DIR` if set).
+
+### Disable storage
+
+Run with `--no-cache` to avoid writing conversations or model caches:
+
+```bash
+venice repl --no-cache
 ```
 
 ## Governance & Policies

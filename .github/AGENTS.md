@@ -194,6 +194,7 @@ Agents adding slash commands should follow this pattern:
   - CHANGELOG updated
   - `cargo publish` only if crates are intended public
   - GitHub Release workflow generates binaries for major targets
+  - Release assets are named like `venice-v0.1.0-aarch64-apple-darwin.tar.gz` (macOS/Linux) or `venice-v0.1.0-x86_64-pc-windows-msvc.zip` (Windows) with matching `.sha256`
 
 ---
 
