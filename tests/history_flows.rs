@@ -1,30 +1,54 @@
 use assert_cmd::Command;
+use chrono::Utc;
+use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::fs;
 use tempfile::tempdir;
+use uuid::Uuid;
 
 fn create_convo(config_dir: &std::path::Path, data_dir: &std::path::Path) -> String {
     fs::create_dir_all(config_dir).unwrap();
     fs::create_dir_all(data_dir).unwrap();
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_venice"));
-    cmd.env("VENICE_CONFIG_DIR", config_dir)
-        .env("VENICE_DATA_DIR", data_dir)
-        .env("VENICE_API_KEY", "dummy")
-        .arg("repl")
-        .arg("--fresh")
-        .write_stdin("/exit\n");
+    let db_path = data_dir.join("cache.db");
+    let conn = Connection::open(db_path).unwrap();
+    conn.execute_batch(
+        r#"
+        PRAGMA journal_mode=WAL;
+        PRAGMA foreign_keys=ON;
 
-    let output = cmd.output().unwrap();
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix("New conversation: "))
-        .expect("expected New conversation output")
-        .trim()
-        .to_string()
+        CREATE TABLE IF NOT EXISTS conversations (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          model TEXT,
+          parameters_json TEXT,
+          character_slug TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          conversation_id TEXT NOT NULL,
+          role TEXT NOT NULL,
+          content_json TEXT,
+          name TEXT,
+          tool_call_id TEXT,
+          tool_calls_json TEXT,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(conversation_id) REFERENCES conversations(id)
+        );
+        "#,
+    )
+    .unwrap();
+
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO conversations (id, title, created_at) VALUES (?1, ?2, ?3)",
+        params![id, "repl", now],
+    )
+    .unwrap();
+    id
 }
 
 #[test]

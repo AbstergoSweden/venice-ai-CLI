@@ -81,6 +81,7 @@ impl VeniceClient {
         }
 
         let client = Client::builder()
+            .no_proxy()
             .default_headers(headers)
             .timeout(Duration::from_secs(120))
             .connect_timeout(Duration::from_secs(10))

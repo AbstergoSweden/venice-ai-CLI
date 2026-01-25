@@ -172,7 +172,11 @@ pub async fn run(args: Args) -> Result<()> {
         Some(Cache::open(&paths)?)
     };
 
-    let client = VeniceClient::new(cfg.base_url.clone(), cfg.api_key.clone())?;
+    let client = if requires_api_key {
+        Some(VeniceClient::new(cfg.base_url.clone(), cfg.api_key.clone())?)
+    } else {
+        None
+    };
 
     // Tools registry (optional)
     let tool_registry = if let Some(p) = args.tools.as_ref() {
@@ -193,7 +197,7 @@ pub async fn run(args: Args) -> Result<()> {
             let model = model.unwrap_or_else(|| cfg.default_model.clone());
             let mut cache = cache;
             crate::api::chat::chat_one_shot(
-                &client,
+                client.as_ref().expect("client required"),
                 cache.as_mut(),
                 &cfg,
                 &tool_registry,
@@ -208,26 +212,62 @@ pub async fn run(args: Args) -> Result<()> {
         }
         Command::Repl { fresh } => {
             let mut cache = cache;
-            run_repl(&client, cache.as_mut(), &mut cfg, &tool_registry, fresh).await
+            run_repl(
+                client.as_ref().expect("client required"),
+                cache.as_mut(),
+                &mut cfg,
+                &tool_registry,
+                fresh,
+            )
+            .await
         }
         Command::Models { cmd } => {
             let mut cache = cache.ok_or_else(|| anyhow!("models requires cache enabled"))?;
             match cmd {
-                ModelsCmd::List => crate::api::models::models_list(&client, &mut cache, &cfg).await,
-                ModelsCmd::Refresh => {
-                    crate::api::models::models_refresh(&client, &mut cache, &cfg, true).await
+                ModelsCmd::List => {
+                    crate::api::models::models_list(
+                        client.as_ref().expect("client required"),
+                        &mut cache,
+                        &cfg,
+                    )
+                    .await
                 }
-                ModelsCmd::Diff => crate::api::models::models_diff(&client, &mut cache, &cfg).await,
+                ModelsCmd::Refresh => {
+                    crate::api::models::models_refresh(
+                        client.as_ref().expect("client required"),
+                        &mut cache,
+                        &cfg,
+                        true,
+                    )
+                    .await
+                }
+                ModelsCmd::Diff => {
+                    crate::api::models::models_diff(
+                        client.as_ref().expect("client required"),
+                        &mut cache,
+                        &cfg,
+                    )
+                    .await
+                }
             }
         }
         Command::Characters { cmd } => {
             let mut cache = cache.ok_or_else(|| anyhow!("characters requires cache enabled"))?;
             match cmd {
                 CharactersCmd::List => {
-                    crate::api::characters::characters_list(&client, &mut cache, &cfg).await
+                    crate::api::characters::characters_list(
+                        client.as_ref().expect("client required"),
+                        &mut cache,
+                        &cfg,
+                    )
+                    .await
                 }
                 CharactersCmd::Get { slug } => {
-                    crate::api::characters::characters_get(&client, &slug).await
+                    crate::api::characters::characters_get(
+                        client.as_ref().expect("client required"),
+                        &slug,
+                    )
+                    .await
                 }
                 CharactersCmd::Use { slug } => {
                     cfg.venice_parameters.character_slug = Some(slug);

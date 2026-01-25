@@ -111,6 +111,7 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
             let resolved_addr = std::net::SocketAddr::new(resolved_ip, port);
 
             let resp = reqwest::Client::builder()
+                .no_proxy()
                 .timeout(std::time::Duration::from_secs(30))
                 .redirect(reqwest::redirect::Policy::none())
                 .resolve(host.as_str(), resolved_addr)
@@ -199,30 +200,58 @@ fn is_url_allowed(url: &reqwest::Url, allowlist: &[String]) -> bool {
             return true;
         }
 
-        // Check for host:port format (without scheme)
-        if entry.contains(':') && !entry.starts_with("http://") && !entry.starts_with("https://") {
-            let parts: Vec<&str> = entry.splitn(2, ':').collect();
-            if parts.len() == 2 {
-                let allowed_host = parts[0].to_lowercase();
-                if let Ok(allowed_port_val) = parts[1].parse::<u16>() {
-                    if let Some(actual_port) = port {
-                        return host == allowed_host && actual_port == allowed_port_val;
-                    }
+        let (entry_host, entry_port) = parse_host_port(entry);
+        let entry_host = entry_host.to_lowercase();
+
+        if let Some(suffix) = entry_host.strip_prefix("*.") {
+            let suffix = suffix.to_lowercase();
+            if host.ends_with(&format!(".{}", suffix)) {
+                return entry_port.map_or(true, |p| Some(p) == port);
+            }
+            return false;
+        }
+        if let Some(suffix) = entry_host.strip_prefix('.') {
+            let suffix = suffix.to_lowercase();
+            if host.ends_with(&format!(".{}", suffix)) {
+                return entry_port.map_or(true, |p| Some(p) == port);
+            }
+            return false;
+        }
+
+        host == entry_host && entry_port.map_or(true, |p| Some(p) == port)
+    })
+}
+
+fn parse_host_port(entry: &str) -> (String, Option<u16>) {
+    let entry = entry.trim();
+    if entry.is_empty() {
+        return ("".to_string(), None);
+    }
+    if entry.starts_with('[') {
+        if let Some(end) = entry.find(']') {
+            let host = entry[1..end].to_string();
+            let rest = &entry[end + 1..];
+            if let Some(port_str) = rest.strip_prefix(':') {
+                if let Ok(port) = port_str.parse::<u16>() {
+                    return (host, Some(port));
                 }
             }
+            return (host, None);
         }
-
-        if let Some(suffix) = entry.strip_prefix("*.") {
-            let suffix = suffix.to_lowercase();
-            return host.ends_with(&format!(".{}", suffix));
+        return (entry.to_string(), None);
+    }
+    if entry.contains('/') {
+        return (entry.to_string(), None);
+    }
+    if let Some((host, port_str)) = entry.rsplit_once(':') {
+        if host.contains(':') {
+            return (entry.to_string(), None);
         }
-        if let Some(suffix) = entry.strip_prefix('.') {
-            let suffix = suffix.to_lowercase();
-            return host.ends_with(&format!(".{}", suffix));
+        if let Ok(port) = port_str.parse::<u16>() {
+            return (host.to_string(), Some(port));
         }
-
-        host == entry.to_lowercase()
-    })
+    }
+    (entry.to_string(), None)
 }
 
 fn is_public_ip(ip: &IpAddr) -> bool {
@@ -411,14 +440,14 @@ fn eval_rpn(rpn: &[Tok]) -> Result<f64> {
 mod tests {
     use super::*;
     use crate::tools::ToolRuntimePolicy;
-    use wiremock::matchers::{method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[test]
     fn test_is_url_allowed() {
         let allowlist = vec![
             "example.com".to_string(),
+            "example.com:8080".to_string(),
             "*.trusted.com".to_string(),
+            "*.trusted.com:8443".to_string(),
             "https://secure.site".to_string(),
         ];
 
@@ -430,11 +459,15 @@ mod tests {
 
         // Exact match
         assert!(check("http://example.com/foo"));
+        assert!(check("http://example.com:8080/foo"));
+        assert!(check("http://example.com:9090/foo")); // allowed by host-only entry
         // Userinfo should not bypass (host match is distinct)
         assert!(check("http://user:pass@example.com/foo"));
 
         // Subdomain match
         assert!(check("http://api.trusted.com/v1"));
+        assert!(check("https://api.trusted.com:8443/v1"));
+        assert!(check("https://api.trusted.com:443/v1")); // allowed by wildcard entry
 
         // Prefix match
         assert!(check("https://secure.site/data"));
@@ -464,15 +497,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_get_policy() {
-        // Start a mock server
-        let mock_server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/data"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("OK"))
-            .mount(&mock_server)
-            .await;
-
-        let server_url = format!("{}/data", mock_server.uri());
+        let server_url = "http://127.0.0.1/blocked";
 
         // Case 1: Disabled globally
         let policy_disabled = ToolRuntimePolicy {
@@ -517,21 +542,14 @@ mod tests {
         let policy_allowed = ToolRuntimePolicy {
             enable_tool_loop: true,
             allow_exec_tools: true,
-            allowed_exec: vec![mock_server.uri()],
+            allowed_exec: vec!["127.0.0.1".to_string()],
         };
         let res = http_get(&policy_allowed, args).await;
-
-        // Expect BLOCK due to loopback protection if mock server is on loopback
-        if mock_server.address().ip().is_loopback() {
-            assert!(res.is_ok()); // The function should return Ok(ToolResult), not Err
-            let tool_result = res.unwrap();
-            assert!(!tool_result.ok); // But the ToolResult itself should indicate failure
-            assert_eq!(tool_result.result, json!({ "error": "http_get blocked by allowlist" }));
-            assert_eq!(tool_result.error_type, Some("policy".to_string()));
-        } else {
-            // If wiremock binds to something else, might pass?
-            // usually it binds 127.0.0.1.
-        }
+        assert!(res.is_ok()); // The function should return Ok(ToolResult), not Err
+        let tool_result = res.unwrap();
+        assert!(!tool_result.ok); // But the ToolResult itself should indicate failure
+        assert_eq!(tool_result.result, json!({ "error": "http_get blocked by allowlist" }));
+        assert_eq!(tool_result.error_type, Some("policy".to_string()));
     }
 
     #[test]

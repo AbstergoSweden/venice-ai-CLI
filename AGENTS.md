@@ -1,8 +1,8 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-- `src/` houses the CLI: `main.rs` entrypoint, `cli.rs` argument parsing (clap), `api/` HTTP models and client, `cache/` SQLite-backed persistence (rusqlite), `tools/` built-in tool handlers, `repl.rs` interactive loop, and `slash.rs` slash command routing. Config loading lives in `config.rs`.
-- `tests/` contains integration coverage (`smoke.rs`, `stream_tool_loop.rs`, `non_stream_tool_loop.rs`); favor end-to-end CLI invocations here.
+- `src/` houses the CLI: `main.rs` entrypoint, `cli.rs` argument parsing (clap), `api/` HTTP models and client, `cache/` SQLite-backed persistence (rusqlite), `tools/` built-in tool handlers, `repl.rs` interactive loop, `slash.rs` slash command routing, and `history.rs` for conversation history I/O. Config loading lives in `config.rs`.
+- `tests/` contains integration coverage (`smoke.rs`, `stream_tool_loop.rs`, `non_stream_tool_loop.rs`, `repl_flows.rs`, `config_flows.rs`, `history_flows.rs`); favor end-to-end CLI invocations here.
 - `docs/` stores API provenance and update notes; `venice_api-swagger.yaml` is the upstream source of truth.
 - `scripts/` hosts utilities like `update_openapi.sh` and `generate_cargo_lock.sh`; prefer these over hand-rolled commands.
 

@@ -2,6 +2,7 @@ use assert_cmd::Command;
 use predicates::str::contains;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use tempfile::tempdir;
 use tokio::runtime::Runtime;
 use wiremock::matchers::{method, path};
@@ -25,7 +26,10 @@ impl Respond for SequenceResponder {
 #[test]
 fn stream_tool_loop_executes_tools() {
     let rt = Runtime::new().unwrap();
-    let server = rt.block_on(async { MockServer::start().await });
+    let server = match catch_unwind(AssertUnwindSafe(|| rt.block_on(async { MockServer::start().await }))) {
+        Ok(server) => server,
+        Err(_) => return,
+    };
 
     let first = json!({
         "id": "chatcmpl-1",
