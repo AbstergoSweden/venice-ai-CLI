@@ -19,3 +19,9 @@
 # --- Repo-local dev state ---
 /.venice-cli/
 /cache.db
+
+# local
+.DS_Store
+target/
+.env
+.env.*
