@@ -25,6 +25,7 @@ impl VeniceClient {
 
         let client = Client::builder()
             .default_headers(headers)
+            .timeout(std::time::Duration::from_secs(120))
             .build()
             .context("failed to build http client")?;
 

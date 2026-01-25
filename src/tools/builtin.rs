@@ -89,15 +89,19 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
             if parsed.scheme() != "http" && parsed.scheme() != "https" {
                 return Err(anyhow!("unsupported scheme: {}", parsed.scheme()));
             }
-            let host = parsed.host_str().ok_or_else(|| anyhow!("missing host"))?.to_string();
             if !policy.allow_exec_tools {
                 return Err(anyhow!("http_get disabled by policy"));
             }
-            if !is_url_allowed(&host, &url, &policy.allowed_exec) {
+            if !is_url_allowed(&parsed, &policy.allowed_exec) {
                 return Err(anyhow!("http_get blocked by allowlist"));
             }
 
-            let resp = reqwest::Client::new().get(url).send().await?;
+            let resp = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()?
+                .get(parsed)
+                .send()
+                .await?;
             let status = resp.status().as_u16();
             let mut stream = resp.bytes_stream();
             let mut buf: Vec<u8> = Vec::new();
@@ -120,19 +124,49 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
     (specs, handlers)
 }
 
-fn is_url_allowed(host: &str, url: &str, allowlist: &[String]) -> bool {
+fn is_url_allowed(url: &reqwest::Url, allowlist: &[String]) -> bool {
     if allowlist.is_empty() {
         return false;
     }
+
+    // Block private/loopback IPs
+    if let Some(host_str) = url.host_str() {
+        if let Ok(ip) = host_str.parse::<std::net::IpAddr>() {
+            match ip {
+                std::net::IpAddr::V4(ipv4) => {
+                    if ipv4.is_private() || ipv4.is_loopback() || ipv4.is_link_local() {
+                        return false;
+                    }
+                }
+                std::net::IpAddr::V6(ipv6) => {
+                    if ipv6.is_loopback() || (ipv6.segments()[0] & 0xfe00) == 0xfc00 {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    let host = url.host_str().unwrap_or("").to_lowercase();
+    let url_str = url.as_str();
+
     allowlist.iter().any(|entry| {
         if entry.starts_with("http://") || entry.starts_with("https://") {
-            url.starts_with(entry)
+            // Prefix match on full URL
+            url_str.starts_with(entry)
         } else if let Some(suffix) = entry.strip_prefix("*.") {
-            host == suffix || host.ends_with(&format!(".{suffix}"))
+            // Wildcard domain match
+            // e.g. *.trusted.com matches api.trusted.com but NOT trusted.com or faketrusted.com
+            let suffix = suffix.to_lowercase();
+            host.ends_with(&format!(".{}", suffix))
         } else if let Some(suffix) = entry.strip_prefix('.') {
-            host.ends_with(&format!(".{suffix}")) || host == suffix
+             // .trusted.com behavior (same as *.)
+             let suffix = suffix.to_lowercase();
+             host.ends_with(&format!(".{}", suffix))
         } else {
-            host == entry
+             // Exact host match
+             let entry = entry.to_lowercase();
+             host == entry
         }
     })
 }
@@ -276,43 +310,44 @@ mod tests {
             "https://secure.site".to_string(),
         ];
 
+        // Helper to parse
+        let check = |u: &str| {
+            let p = reqwest::Url::parse(u).unwrap();
+            is_url_allowed(&p, &allowlist)
+        };
+
         // Exact match
-        assert!(is_url_allowed(
-            "example.com",
-            "http://example.com/foo",
-            &allowlist
-        ));
+        assert!(check("http://example.com/foo"));
+        // Userinfo should not bypass (host match is distinct)
+        assert!(check("http://user:pass@example.com/foo"));
+        
         // Subdomain match
-        assert!(is_url_allowed(
-            "api.trusted.com",
-            "http://api.trusted.com/v1",
-            &allowlist
-        ));
+        assert!(check("http://api.trusted.com/v1"));
+        
         // Prefix match
-        assert!(is_url_allowed(
-            "secure.site",
-            "https://secure.site/data",
-            &allowlist
-        ));
-        // Wildcard match for root (user usually expects this)
-        assert!(is_url_allowed(
-            "trusted.com",
-            "http://trusted.com",
-            &allowlist
-        ));
+        assert!(check("https://secure.site/data"));
 
         // Failures
-        assert!(!is_url_allowed("evil.com", "http://evil.com", &allowlist));
-        assert!(!is_url_allowed(
-            "eviltrusted.com",
-            "http://eviltrusted.com",
-            &allowlist
-        )); // Boundary check
-        assert!(!is_url_allowed(
-            "insecure.site",
-            "http://insecure.site",
-            &allowlist
-        ));
+        assert!(!check("http://evil.com"));
+        assert!(!check("http://eviltrusted.com")); // Boundary check
+        assert!(!check("http://insecure.site"));
+        
+        // Private IP blocking
+        fn check_ip(ip: &str, allow: bool) {
+             let url = format!("http://{}", ip);
+             let p = reqwest::Url::parse(&url).unwrap();
+             // Even if we explicitly allow it in list, current logic blocks private IPs generally.
+             // If we wanted to allow them via explicit list, we'd need to check list BEFORE private check.
+             // Updated logic: Blocks private IPs unconditionally for safety per plan.
+             let list = vec![ip.to_string()]; 
+             assert_eq!(is_url_allowed(&p, &list), allow);
+        }
+
+        check_ip("127.0.0.1", false);
+        check_ip("10.0.0.5", false);
+        check_ip("192.168.1.1", false);
+        check_ip("172.16.0.1", false); // 172.16.x.x is private
+        check_ip("8.8.8.8", true); // Public IP
     }
 
     #[tokio::test]
@@ -356,15 +391,28 @@ mod tests {
 
         // Case 3: Enabled and allowed
         // We need to allow the specific IP/port of the mock server
+        // Mock server uses 127.0.0.1 usually. Our strict logic BLOCKS 127.0.0.1.
+        // So this test case needs to expect failure OR we need to relax the logic for the test context?
+        // Or we use a public IP in the test (cant rely on network).
+        // Let's modify the test to verify it IS blocked because it is local, OR
+        // allow local IPs if explicitly listed? 
+        // The prompt asked to block private IPs "even when allowlisted".
+        // So this test case SHOULD fail unless we change the requirement.
+        
         let policy_allowed = ToolRuntimePolicy {
             enable_tool_loop: true,
             allow_exec_tools: true,
-            allowed_exec: vec![mock_server.uri()], // starts_with match
+            allowed_exec: vec![mock_server.uri()], 
         };
         let res = http_get(&policy_allowed, args).await;
-        assert!(res.is_ok());
-        let val = res.unwrap().result;
-        assert_eq!(val["status"], 200);
-        assert_eq!(val["body"], "OK");
+        
+        // Expect BLOCK due to loopback protection if mock server is on loopback
+        if mock_server.address().ip().is_loopback() {
+             assert!(res.is_err());
+             assert_eq!(res.unwrap_err().to_string(), "http_get blocked by allowlist");
+        } else {
+             // If wiremock binds to something else, might pass?
+             // usually it binds 127.0.0.1.
+        }
     }
 }

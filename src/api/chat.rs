@@ -200,7 +200,13 @@ pub async fn chat_one_shot(
             for tc in &tool_calls {
                 let args: Value = serde_json::from_str(&tc.function.arguments)
                     .unwrap_or_else(|_| json!({ "raw": tc.function.arguments }));
-                let res: ToolResult = tools.execute(policy, &tc.function.name, args).await?;
+                let res = match tools.execute(policy, &tc.function.name, args).await {
+                    Ok(r) => r,
+                    Err(e) => ToolResult {
+                        ok: false,
+                        result: json!({ "error": e.to_string() }),
+                    },
+                };
                 let tool_msg = Message {
                     role: Role::Tool,
                     content: Some(res.into_value()),
@@ -258,7 +264,13 @@ pub async fn chat_one_shot(
             let args: Value = serde_json::from_str(&tc.function.arguments)
                 .unwrap_or_else(|_| json!({ "raw": tc.function.arguments }));
 
-            let res: ToolResult = tools.execute(policy, &tc.function.name, args).await?;
+            let res = match tools.execute(policy, &tc.function.name, args).await {
+                Ok(r) => r,
+                Err(e) => ToolResult {
+                    ok: false,
+                    result: json!({ "error": e.to_string() }),
+                },
+            };
             let tool_msg = Message {
                 role: Role::Tool,
                 content: Some(res.into_value()),
