@@ -10,19 +10,93 @@ permissions:
 
 jobs:
   build:
-    name: Build and upload binaries (${{ matrix.os }})
+    name: Build and upload (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            use_cross: false
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            use_cross: false
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            use_cross: false
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            use_cross: true
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            use_cross: false
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: ${{ matrix.target }}
+
       - uses: Swatinem/rust-cache@v2
-      - name: Build
-        run: cargo build --release
-      - name: Upload
+
+      - name: Install cross
+        if: matrix.use_cross
+        uses: taiki-e/setup-cross@v1
+
+      - name: Build (release, locked)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.use_cross }}" = "true" ]; then
+            cross build --release --locked --target "${{ matrix.target }}"
+          else
+            cargo build --release --locked --target "${{ matrix.target }}"
+          fi
+
+      - name: Build (release, locked)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
+          TARGET="${{ matrix.target }}"
+          OUT_DIR="dist"
+          ARCHIVE="venice-${VERSION}-${TARGET}.tar.gz"
+          mkdir -p "${OUT_DIR}"
+          cp "target/${TARGET}/release/venice" "${OUT_DIR}/venice"
+          tar -C "${OUT_DIR}" -czf "${OUT_DIR}/${ARCHIVE}" venice
+          rm "${OUT_DIR}/venice"
+          if command -v shasum >/dev/null 2>&1; then
+            (cd "${OUT_DIR}" && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          else
+            (cd "${OUT_DIR}" && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          fi
+
+      - name: Package (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $Version = $env:GITHUB_REF_NAME
+          $Target = "${{ matrix.target }}"
+          $OutDir = "dist"
+          $Archive = "venice-$Version-$Target.zip"
+          New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+          Copy-Item "target/$Target/release/venice.exe" "$OutDir/venice.exe"
+          Compress-Archive -Path "$OutDir/venice.exe" -DestinationPath "$OutDir/$Archive" -Force
+          Remove-Item "$OutDir/venice.exe"
+          $Hash = (Get-FileHash "$OutDir/$Archive" -Algorithm SHA256).Hash.ToLower()
+          "$Hash  $Archive" | Out-File -Encoding ascii "$OutDir/$Archive.sha256"
+
+      - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            target/release/venice*
+          files: dist/*
