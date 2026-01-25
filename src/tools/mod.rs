@@ -39,13 +39,46 @@ type ToolHandlerFuture<'a> =
 pub struct ToolResult {
     pub ok: bool,
     pub result: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_type: Option<String>,  // "policy" or "handler"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_context: Option<Value>, // Additional context about the error
 }
 
 impl ToolResult {
+    pub fn success(result: Value) -> Self {
+        Self {
+            ok: true,
+            result,
+            error_type: None,
+            error_context: None,
+        }
+    }
+
+    pub fn policy_error(message: &str, context: Option<Value>) -> Self {
+        Self {
+            ok: false,
+            result: json!({ "error": message }),
+            error_type: Some("policy".to_string()),
+            error_context: context,
+        }
+    }
+
+    pub fn handler_error(message: &str, context: Option<Value>) -> Self {
+        Self {
+            ok: false,
+            result: json!({ "error": message }),
+            error_type: Some("handler".to_string()),
+            error_context: context,
+        }
+    }
+
     pub fn into_value(self) -> Value {
         json!({
             "ok": self.ok,
-            "result": self.result
+            "result": self.result,
+            "error_type": self.error_type,
+            "error_context": self.error_context
         })
     }
 }
@@ -112,7 +145,10 @@ impl ToolRegistry {
         if let Some(h) = self.handlers.get(name) {
             h(policy, args).await
         } else {
-            Err(anyhow!("no tool handler registered for: {name}"))
+            Ok(ToolResult::handler_error(
+                &format!("no tool handler registered for: {name}"),
+                Some(json!({"tool_name": name}))
+            ))
         }
     }
 }

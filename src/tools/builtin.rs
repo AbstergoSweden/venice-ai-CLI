@@ -23,10 +23,7 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
     handlers.insert("time_now".to_string(), |_, _args| {
         Box::pin(async move {
             let now = chrono::Utc::now().to_rfc3339();
-            Ok(ToolResult {
-                ok: true,
-                result: json!({ "utc": now }),
-            })
+            Ok(ToolResult::success(json!({ "utc": now })))
         })
     });
 
@@ -52,11 +49,10 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
                 .get("expr")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("missing expr"))?;
-            let v = eval_expr(expr)?;
-            Ok(ToolResult {
-                ok: true,
-                result: json!({ "value": v }),
-            })
+            match eval_expr(expr) {
+                Ok(v) => Ok(ToolResult::success(json!({ "value": v }))),
+                Err(e) => Ok(ToolResult::handler_error(&e.to_string(), Some(json!({"expression": expr}))))
+            }
         })
     });
 
@@ -89,13 +85,22 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
             let max_bytes = args.get("max_bytes").and_then(|v| v.as_u64()).unwrap_or(8192).min(8192) as usize;
             let parsed = reqwest::Url::parse(&url).map_err(|_| anyhow!("invalid url"))?;
             if parsed.scheme() != "http" && parsed.scheme() != "https" {
-                return Err(anyhow!("unsupported scheme: {}", parsed.scheme()));
+                return Ok(ToolResult::handler_error(
+                    &format!("unsupported scheme: {}", parsed.scheme()),
+                    Some(json!({"scheme": parsed.scheme(), "url": url}))
+                ));
             }
             if !policy.allow_exec_tools {
-                return Err(anyhow!("http_get disabled by policy"));
+                return Ok(ToolResult::policy_error(
+                    "http_get disabled by policy",
+                    Some(json!({"url": url}))
+                ));
             }
             if !is_url_allowed(&parsed, &policy.allowed_exec) {
-                return Err(anyhow!("http_get blocked by allowlist"));
+                return Ok(ToolResult::policy_error(
+                    "http_get blocked by allowlist",
+                    Some(json!({"url": url, "allowlist": policy.allowed_exec.clone()}))
+                ));
             }
             let host = parsed
                 .host_str()
@@ -125,10 +130,11 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
                 buf.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
             }
             let body = String::from_utf8_lossy(&buf).to_string();
-            Ok(ToolResult {
-                ok: true,
-                result: json!({ "status": status, "body": body, "truncated": buf.len() >= max_bytes }),
-            })
+            Ok(ToolResult::success(json!({
+                "status": status,
+                "body": body,
+                "truncated": buf.len() >= max_bytes
+            })))
         })
     });
 
@@ -191,6 +197,19 @@ fn is_url_allowed(url: &reqwest::Url, allowlist: &[String]) -> bool {
                 return false;
             }
             return true;
+        }
+
+        // Check for host:port format (without scheme)
+        if entry.contains(':') && !entry.starts_with("http://") && !entry.starts_with("https://") {
+            let parts: Vec<&str> = entry.splitn(2, ':').collect();
+            if parts.len() == 2 {
+                let allowed_host = parts[0].to_lowercase();
+                if let Ok(allowed_port_val) = parts[1].parse::<u16>() {
+                    if let Some(actual_port) = port {
+                        return host == allowed_host && actual_port == allowed_port_val;
+                    }
+                }
+            }
         }
 
         if let Some(suffix) = entry.strip_prefix("*.") {
@@ -263,6 +282,7 @@ fn tokenize(s: &str) -> Result<Vec<Tok>> {
     let mut out = vec![];
     let mut i = 0usize;
     let chars: Vec<char> = s.chars().collect();
+
     while i < chars.len() {
         let c = chars[i];
         if c.is_whitespace() {
@@ -274,14 +294,28 @@ fn tokenize(s: &str) -> Result<Vec<Tok>> {
             while j < chars.len() && (chars[j].is_ascii_digit() || chars[j] == '.') {
                 j += 1;
             }
-            let num: f64 = s[i..j].parse().map_err(|_| anyhow!("bad number"))?;
+            let num_str = &s[i..j];
+            let num: f64 = num_str.parse().map_err(|_| anyhow!("invalid number: '{}'", num_str))?;
             out.push(Tok::Num(num));
             i = j;
             continue;
         }
         match c {
-            '+' | '-' | '*' | '/' => {
+            '+' | '*' | '/' => {
                 out.push(Tok::Op(c));
+                i += 1;
+            }
+            '-' => {
+                // Handle unary minus: if it's at the start or after an operator or opening paren, treat as unary
+                let is_unary = i == 0 ||
+                              (i > 0 && matches!(chars[i-1], '(' | '+' | '-' | '*' | '/'));
+                if is_unary {
+                    // Insert a zero before the minus to handle unary minus as (0 - x)
+                    out.push(Tok::Num(0.0));
+                    out.push(Tok::Op('-'));
+                } else {
+                    out.push(Tok::Op(c));
+                }
                 i += 1;
             }
             '(' => {
@@ -292,7 +326,7 @@ fn tokenize(s: &str) -> Result<Vec<Tok>> {
                 out.push(Tok::RParen);
                 i += 1;
             }
-            _ => return Err(anyhow!("unexpected char: {c}")),
+            _ => return Err(anyhow!("unexpected character: '{c}' at position {}", i)),
         }
     }
     Ok(out)
@@ -354,16 +388,21 @@ fn eval_rpn(rpn: &[Tok]) -> Result<f64> {
                     '+' => a + b,
                     '-' => a - b,
                     '*' => a * b,
-                    '/' => a / b,
-                    _ => return Err(anyhow!("bad op")),
+                    '/' => {
+                        if b == 0.0 {
+                            return Err(anyhow!("division by zero"));
+                        }
+                        a / b
+                    },
+                    _ => return Err(anyhow!("unknown operator: {}", op)),
                 };
                 st.push(v);
             }
-            _ => return Err(anyhow!("bad rpn token")),
+            _ => return Err(anyhow!("invalid RPN token")),
         }
     }
     if st.len() != 1 {
-        return Err(anyhow!("bad expression"));
+        return Err(anyhow!("malformed expression: stack has {} values, expected 1", st.len()));
     }
     Ok(st[0])
 }
@@ -446,8 +485,11 @@ mod tests {
 
         let args = json!({ "url": server_url });
         let res = http_get(&policy_disabled, args.clone()).await;
-        assert!(res.is_err());
-        assert_eq!(res.unwrap_err().to_string(), "http_get disabled by policy");
+        assert!(res.is_ok()); // The function should return Ok(ToolResult), not Err
+        let tool_result = res.unwrap();
+        assert!(!tool_result.ok); // But the ToolResult itself should indicate failure
+        assert_eq!(tool_result.result, json!({ "error": "http_get disabled by policy" }));
+        assert_eq!(tool_result.error_type, Some("policy".to_string()));
 
         // Case 2: Enabled but not allowed
         let policy_enabled_blocked = ToolRuntimePolicy {
@@ -456,11 +498,11 @@ mod tests {
             allowed_exec: vec!["google.com".to_string()],
         };
         let res = http_get(&policy_enabled_blocked, args.clone()).await;
-        assert!(res.is_err());
-        assert_eq!(
-            res.unwrap_err().to_string(),
-            "http_get blocked by allowlist"
-        );
+        assert!(res.is_ok()); // The function should return Ok(ToolResult), not Err
+        let tool_result = res.unwrap();
+        assert!(!tool_result.ok); // But the ToolResult itself should indicate failure
+        assert_eq!(tool_result.result, json!({ "error": "http_get blocked by allowlist" }));
+        assert_eq!(tool_result.error_type, Some("policy".to_string()));
 
         // Case 3: Enabled and allowed
         // We need to allow the specific IP/port of the mock server
@@ -481,14 +523,62 @@ mod tests {
 
         // Expect BLOCK due to loopback protection if mock server is on loopback
         if mock_server.address().ip().is_loopback() {
-            assert!(res.is_err());
-            assert_eq!(
-                res.unwrap_err().to_string(),
-                "http_get blocked by allowlist"
-            );
+            assert!(res.is_ok()); // The function should return Ok(ToolResult), not Err
+            let tool_result = res.unwrap();
+            assert!(!tool_result.ok); // But the ToolResult itself should indicate failure
+            assert_eq!(tool_result.result, json!({ "error": "http_get blocked by allowlist" }));
+            assert_eq!(tool_result.error_type, Some("policy".to_string()));
         } else {
             // If wiremock binds to something else, might pass?
             // usually it binds 127.0.0.1.
         }
     }
+
+    #[test]
+    fn test_is_url_allowed_host_port_format() {
+        let allowlist = vec![
+            "example.com:8080".to_string(),
+            "api.test.com:3000".to_string(),
+            "localhost:9000".to_string(),
+        ];
+
+        // Helper to parse
+        let check = |u: &str| {
+            let p = reqwest::Url::parse(u).unwrap();
+            is_url_allowed(&p, &allowlist)
+        };
+
+        // Host:port matches
+        assert!(check("http://example.com:8080/path"));
+        assert!(check("https://api.test.com:3000/api"));
+        assert!(check("http://localhost:9000/admin"));
+
+        // Mismatched ports should fail
+        assert!(!check("http://example.com:9000/path")); // Wrong port
+        assert!(!check("http://api.test.com:4000/api")); // Wrong port
+        assert!(!check("https://localhost:8080/admin")); // Wrong port
+
+        // Mismatched hosts should fail
+        assert!(!check("http://other.com:8080/path")); // Wrong host
+        assert!(!check("https://different.com:3000/api")); // Wrong host
+
+        // Default ports should not match explicit port requirements
+        assert!(!check("http://example.com")); // Missing port (would use default 80)
+    }
+
+    #[test]
+    fn test_calc_unary_minus() {
+        assert_eq!(eval_expr("-5").unwrap(), -5.0);
+        assert_eq!(eval_expr("10 + (-5)").unwrap(), 5.0);
+        assert_eq!(eval_expr("(-3) * 2").unwrap(), -6.0);
+        assert_eq!(eval_expr("10 - (-5)").unwrap(), 15.0);
+    }
+
+    #[test]
+    fn test_calc_division_by_zero() {
+        let result = eval_expr("10 / 0");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("division by zero"));
+    }
+
 }

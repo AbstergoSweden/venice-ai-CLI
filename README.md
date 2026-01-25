@@ -172,6 +172,7 @@ Supported keys for `venice config set`:
 - `allow_exec_tools` (bool)
 - `allowed_exec` (comma-separated list)
 - `prompt_cache_key` (string)
+- `max_tool_loops` (integer)
 
 ## Development
 

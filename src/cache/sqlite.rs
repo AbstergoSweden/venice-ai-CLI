@@ -5,6 +5,8 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 use uuid::Uuid;
 
+const SCHEMA_VERSION: i32 = 1;
+
 pub struct Cache {
     conn: Connection,
 }
@@ -39,10 +41,15 @@ impl Cache {
     }
 
     pub fn ensure_schema(&self) -> Result<()> {
+        // Create the schema_info table if it doesn't exist
         self.conn.execute_batch(
             r#"
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
+
+            CREATE TABLE IF NOT EXISTS schema_info (
+                version INTEGER PRIMARY KEY
+            );
 
             CREATE TABLE IF NOT EXISTS conversations (
               id TEXT PRIMARY KEY,
@@ -78,48 +85,73 @@ impl Cache {
             );
             "#,
         )?;
-        self.ensure_conversations_columns()?;
-        self.ensure_messages_tool_calls_column()?;
+
+        // Initialize or migrate schema
+        self.maybe_migrate_schema()?;
+
         Ok(())
     }
 
-    fn ensure_conversations_columns(&self) -> Result<()> {
-        let ensure_column = |sql: &str| -> Result<()> {
-            match self.conn.execute(sql, []) {
-                Ok(_) => Ok(()),
-                Err(rusqlite::Error::SqliteFailure(err, msg)) => {
-                    let message = msg.as_deref().unwrap_or("");
-                    if message.contains("duplicate column name") {
-                        Ok(())
-                    } else {
-                        Err(rusqlite::Error::SqliteFailure(err, msg).into())
-                    }
-                }
-                Err(e) => Err(e.into()),
-            }
-        };
-        ensure_column("ALTER TABLE conversations ADD COLUMN model TEXT")?;
-        ensure_column("ALTER TABLE conversations ADD COLUMN parameters_json TEXT")?;
-        ensure_column("ALTER TABLE conversations ADD COLUMN character_slug TEXT")?;
-        Ok(())
-    }
 
-    fn ensure_messages_tool_calls_column(&self) -> Result<()> {
-        match self
-            .conn
-            .execute("ALTER TABLE messages ADD COLUMN tool_calls_json TEXT", [])
-        {
-            Ok(_) => Ok(()),
-            Err(rusqlite::Error::SqliteFailure(err, msg)) => {
-                let message = msg.as_deref().unwrap_or("");
-                if message.contains("duplicate column name") {
-                    Ok(())
-                } else {
-                    Err(rusqlite::Error::SqliteFailure(err, msg).into())
-                }
-            }
-            Err(e) => Err(e.into()),
+    fn maybe_migrate_schema(&self) -> Result<()> {
+        // Get current schema version
+        let current_version = self.get_current_schema_version()?;
+
+        // If no version exists, this is a new database - initialize to current version
+        if current_version == 0 {
+            self.set_schema_version(SCHEMA_VERSION)?;
+            return Ok(());
         }
+
+        // If current version is less than target, run migrations
+        if current_version < SCHEMA_VERSION {
+            self.run_migrations(current_version)?;
+        }
+
+        Ok(())
+    }
+
+    fn get_current_schema_version(&self) -> Result<i32> {
+        // Check if schema_info table exists and has a version
+        let table_exists: Result<bool> = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_info')",
+            [],
+            |row| row.get(0)
+        ).map_err(|e| anyhow::anyhow!("Failed to check if schema_info table exists: {}", e));
+
+        match table_exists {
+            Ok(exists) if exists => {
+                // Table exists, get the version
+                match self.conn.query_row("SELECT version FROM schema_info", [], |row| row.get(0)) {
+                    Ok(version) => Ok(version),
+                    Err(_) => Ok(0), // If no version row exists, treat as version 0
+                }
+            }
+            _ => Ok(0), // If table doesn't exist, treat as version 0
+        }
+    }
+
+    fn set_schema_version(&self, version: i32) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO schema_info (version) VALUES (?)",
+            [version]
+        )?;
+        Ok(())
+    }
+
+    fn run_migrations(&self, from_version: i32) -> Result<()> {
+        // For now, we just need to handle the migration from version 0 to 1
+        // Version 1 includes all the current schema elements
+
+        if from_version < 1 {
+            // Version 1 includes all required tables and columns in the base schema
+            self.set_schema_version(1)?;
+        }
+
+        // Future migrations would go here as we increment SCHEMA_VERSION
+        // e.g., if we add version 2, 3, etc.
+
+        Ok(())
     }
 
     pub fn clear_all(&mut self) -> Result<()> {

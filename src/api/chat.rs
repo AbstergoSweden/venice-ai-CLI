@@ -176,7 +176,7 @@ pub async fn chat_one_shot(
     }
 
     let mut loop_guard = 0usize;
-    let max_loops = 12usize;
+    let max_loops = cfg.max_tool_loops;
 
     loop {
         loop_guard += 1;
@@ -235,10 +235,9 @@ pub async fn chat_one_shot(
 
         let url = client.url("/chat/completions");
         let resp = client
-            .client
-            .post(url)
-            .json(&req)
-            .send()
+            .execute_with_retry(
+                client.client.post(url).json(&req)
+            )
             .await?
             .error_for_status()?;
         let json: ChatResponse = resp.json().await?;
@@ -335,17 +334,17 @@ async fn run_tool_call(
     let res = match timeout(TOOL_EXEC_TIMEOUT, tools.execute(policy, &tc.function.name, args)).await
     {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => ToolResult {
-            ok: false,
-            result: json!({ "error": e.to_string() }),
-        },
-        Err(_) => ToolResult {
-            ok: false,
-            result: json!({
-                "error": "tool execution timed out",
+        Ok(Err(e)) => ToolResult::handler_error(
+            &e.to_string(),
+            Some(json!({ "tool_name": &tc.function.name }))
+        ),
+        Err(_) => ToolResult::handler_error(
+            "tool execution timed out",
+            Some(json!({
+                "tool_name": &tc.function.name,
                 "timeout_seconds": TOOL_EXEC_TIMEOUT.as_secs()
-            }),
-        },
+            }))
+        ),
     };
 
     cap_tool_result(res.into_value())
@@ -393,10 +392,9 @@ struct StreamResult {
 async fn stream_chat(client: &VeniceClient, req: ChatRequest) -> Result<StreamResult> {
     let url = client.url("/chat/completions");
     let resp = client
-        .client
-        .post(url)
-        .json(&req)
-        .send()
+        .execute_with_retry(
+            client.client.post(url).json(&req)
+        )
         .await?
         .error_for_status()?;
 

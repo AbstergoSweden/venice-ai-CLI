@@ -88,7 +88,7 @@ impl Default for ToolPolicy {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
     #[serde(default = "default_base_url")]
     pub base_url: String,
@@ -115,6 +115,10 @@ pub struct Config {
     /// Auto-refresh characters when cache older than this many hours.
     #[serde(default = "default_characters_ttl_hours")]
     pub characters_ttl_hours: u64,
+
+    /// Maximum number of tool loops allowed in a single chat completion.
+    #[serde(default = "default_max_tool_loops")]
+    pub max_tool_loops: usize,
 }
 
 fn default_base_url() -> String {
@@ -128,6 +132,9 @@ fn default_models_ttl_hours() -> u64 {
 }
 fn default_characters_ttl_hours() -> u64 {
     24
+}
+pub fn default_max_tool_loops() -> usize {
+    12
 }
 
 impl Config {
@@ -146,6 +153,7 @@ impl Config {
                 tool_policy: ToolPolicy::default(),
                 models_ttl_hours: default_models_ttl_hours(),
                 characters_ttl_hours: default_characters_ttl_hours(),
+                max_tool_loops: default_max_tool_loops(),
             };
             cfg.save(paths)?;
             Ok(cfg)

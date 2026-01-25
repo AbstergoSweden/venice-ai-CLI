@@ -1,6 +1,6 @@
 use crate::api::VeniceClient;
 use crate::cache::Cache;
-use crate::config::{Config, ConfigPaths};
+use crate::config::{Config, ConfigPaths, default_max_tool_loops};
 use crate::history::{self, ExportFormat};
 use crate::repl::run_repl;
 use crate::tools::{ToolRegistry, ToolRuntimePolicy};
@@ -341,6 +341,11 @@ fn apply_config_set(cfg: &mut Config, key: &str, value: &str) -> Result<()> {
                 .parse()
                 .map_err(|_| anyhow!("characters_ttl_hours must be an integer"))?
         }
+        "max_tool_loops" => {
+            cfg.max_tool_loops = value
+                .parse()
+                .map_err(|_| anyhow!("max_tool_loops must be an integer"))?
+        }
         "tool_loop" => {
             cfg.tool_policy.enable_tool_loop = parse_bool(value)?;
         }
@@ -377,6 +382,9 @@ fn apply_config_clear(cfg: &mut Config, key: &str) -> Result<()> {
             cfg.tool_policy.allow_exec_tools = crate::config::ToolPolicy::default().allow_exec_tools;
         }
         "allowed_exec" => cfg.tool_policy.allowed_exec.clear(),
+        "max_tool_loops" => {
+            cfg.max_tool_loops = default_max_tool_loops();
+        }
         _ => return Err(anyhow!("unsupported config key: {key}")),
     }
     Ok(())
