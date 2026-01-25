@@ -1,0 +1,231 @@
+use crate::api::chat::{Message, Role};
+use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
+use rusqlite::{params, Connection};
+use serde_json::Value;
+use uuid::Uuid;
+
+pub struct Cache {
+    conn: Connection,
+}
+
+impl Cache {
+    pub fn open(paths: &crate::config::ConfigPaths) -> Result<Self> {
+        let db = paths.data_dir.join("cache.db");
+        let conn = Connection::open(db)?;
+        let c = Self { conn };
+        c.ensure_schema()?;
+        Ok(c)
+    }
+
+    pub fn ensure_schema(&self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            PRAGMA journal_mode=WAL;
+
+            CREATE TABLE IF NOT EXISTS conversations (
+              id TEXT PRIMARY KEY,
+              title TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS messages (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              conversation_id TEXT NOT NULL,
+              role TEXT NOT NULL,
+              content_json TEXT,
+              name TEXT,
+              tool_call_id TEXT,
+              tool_calls_json TEXT,
+              created_at TEXT NOT NULL,
+              FOREIGN KEY(conversation_id) REFERENCES conversations(id)
+            );
+
+            CREATE TABLE IF NOT EXISTS models_cache (
+              id INTEGER PRIMARY KEY CHECK (id = 1),
+              fetched_at TEXT NOT NULL,
+              json TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS characters_cache (
+              id INTEGER PRIMARY KEY CHECK (id = 1),
+              fetched_at TEXT NOT NULL,
+              json TEXT NOT NULL
+            );
+            "#,
+        )?;
+        self.ensure_messages_tool_calls_column()?;
+        Ok(())
+    }
+
+    fn ensure_messages_tool_calls_column(&self) -> Result<()> {
+        match self
+            .conn
+            .execute("ALTER TABLE messages ADD COLUMN tool_calls_json TEXT", [])
+        {
+            Ok(_) => Ok(()),
+            Err(rusqlite::Error::SqliteFailure(err, msg)) => {
+                let message = msg.as_deref().unwrap_or("");
+                if message.contains("duplicate column name") {
+                    Ok(())
+                } else {
+                    Err(rusqlite::Error::SqliteFailure(err, msg).into())
+                }
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn clear_all(&mut self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            DELETE FROM messages;
+            DELETE FROM conversations;
+            DELETE FROM models_cache;
+            DELETE FROM characters_cache;
+            "#,
+        )?;
+        Ok(())
+    }
+
+    pub fn convo_create(&self, id: Uuid, title: &str) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT OR IGNORE INTO conversations (id, title, created_at) VALUES (?1, ?2, ?3)",
+            params![id.to_string(), title, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn message_put(&self, convo: Uuid, msg: &Message) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let role = role_to_str(&msg.role);
+        let content_json = msg.content.as_ref().map(|v| v.to_string());
+        let tool_calls_json = match msg.tool_calls.as_ref() {
+            Some(calls) => Some(serde_json::to_string(calls)?),
+            None => None,
+        };
+        self.conn.execute(
+            "INSERT INTO messages (conversation_id, role, content_json, name, tool_call_id, tool_calls_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                convo.to_string(),
+                role,
+                content_json,
+                msg.name.as_deref(),
+                msg.tool_call_id.as_deref(),
+                tool_calls_json,
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn convo_messages(&self, convo: Uuid) -> Result<Vec<Message>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT role, content_json, name, tool_call_id, tool_calls_json FROM messages
+             WHERE conversation_id = ?1
+             ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![convo.to_string()], |row| {
+            let role: String = row.get(0)?;
+            let content_json: Option<String> = row.get(1)?;
+            let name: Option<String> = row.get(2)?;
+            let tool_call_id: Option<String> = row.get(3)?;
+            let tool_calls_json: Option<String> = row.get(4)?;
+
+            let content = match content_json {
+                Some(s) => serde_json::from_str::<Value>(&s).ok(),
+                None => None,
+            };
+            let tool_calls = match tool_calls_json {
+                Some(s) => serde_json::from_str(&s).ok(),
+                None => None,
+            };
+
+            Ok(Message {
+                role: str_to_role(&role),
+                content,
+                name,
+                tool_call_id,
+                tool_calls,
+            })
+        })?;
+
+        let mut out = vec![];
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn models_put(&mut self, json: Value) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT INTO models_cache (id, fetched_at, json) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET fetched_at=excluded.fetched_at, json=excluded.json",
+            params![now, json.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub fn models_get(&self) -> Result<(String, Value)> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT fetched_at, json FROM models_cache WHERE id=1")?;
+        let mut rows = stmt.query([])?;
+        if let Some(row) = rows.next()? {
+            let at: String = row.get(0)?;
+            let js: String = row.get(1)?;
+            let v: Value = serde_json::from_str(&js)?;
+            Ok((at, v))
+        } else {
+            Ok(("never".to_string(), Value::Null))
+        }
+    }
+
+    pub fn models_is_stale(&self, ttl_hours: u64) -> Result<bool> {
+        let (at, _) = self.models_get()?;
+        if at == "never" {
+            return Ok(true);
+        }
+        let dt = DateTime::parse_from_rfc3339(&at)
+            .context("bad fetched_at")?
+            .with_timezone(&Utc);
+        let age = Utc::now().signed_duration_since(dt);
+        if age.num_seconds() < 0 {
+            return Ok(true);
+        }
+        Ok(age.num_hours() as u64 >= ttl_hours)
+    }
+
+    pub fn characters_put(&mut self, json: Value) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT INTO characters_cache (id, fetched_at, json) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET fetched_at=excluded.fetched_at, json=excluded.json",
+            params![now, json.to_string()],
+        )?;
+        Ok(())
+    }
+}
+
+fn role_to_str(r: &Role) -> &'static str {
+    match r {
+        Role::System => "system",
+        Role::Developer => "developer",
+        Role::User => "user",
+        Role::Assistant => "assistant",
+        Role::Tool => "tool",
+    }
+}
+
+fn str_to_role(s: &str) -> Role {
+    match s {
+        "system" => Role::System,
+        "developer" => Role::Developer,
+        "tool" => Role::Tool,
+        "assistant" => Role::Assistant,
+        _ => Role::User,
+    }
+}

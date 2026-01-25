@@ -1,0 +1,38 @@
+name: Legal & Policy Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  sanity:
+    name: Check compliance docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure legal docs mention Venice.ai TOS
+        run: |
+          python - <<'PY'
+          import pathlib, sys
+          legal = pathlib.Path("LEGAL.md").read_text()
+          if "Venice.ai Terms of Service" not in legal:
+              print("LEGAL.md must reference Venice.ai Terms of Service.")
+              sys.exit(1)
+          policy = pathlib.Path("APP_TOS.md").read_text()
+          if "harm" not in policy.lower():
+              print("APP_TOS.md needs explicit harmful-use guidance.")
+              sys.exit(1)
+          PY
+      - name: Ensure ruleset highlights CLI practices
+        run: |
+          python - <<'PY'
+          import pathlib, sys
+          rules = pathlib.Path("RULESET.md").read_text()
+          needed = ["CLI", "best practices", "harmful", "privacy"]
+          missing = [term for term in needed if term.lower() not in rules.lower()]
+          if missing:
+              print("RULESET.md missing terms:", missing)
+              sys.exit(1)
+          PY

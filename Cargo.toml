@@ -1,0 +1,42 @@
+[package]
+name = "venice-ai-CLI"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "A privacy-first Rust CLI for Venice.ai."
+readme = "README.md"
+keywords = ["venice", "cli", "openai", "chat", "tools"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+crossterm = "0.28"
+directories = "5"
+futures-util = "0.3"
+reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls", "multipart"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+toml = "0.8"
+uuid = { version = "1", features = ["v4", "serde"] }
+rustyline = "14"
+
+[dev-dependencies]
+wiremock = "0.6"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+assert_cmd = "2"
+predicates = "3"
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[[bin]]
+name = "venice"
+path = "src/main.rs"

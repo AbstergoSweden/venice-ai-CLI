@@ -1,0 +1,41 @@
+name: Docs Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: README & guide sanity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify README references
+        run: |
+          python - <<'PY'
+          import pathlib, sys
+          text = pathlib.Path("README.md").read_text()
+          required = [
+              "AGENTS.md",
+              "LEGAL.md",
+              "MIGRATION.md",
+              "RULESET.md",
+              "APP_TOS.md",
+              "VENICE CLI (Rust)",
+          ]
+          missing = [name for name in required if name not in text]
+          if missing:
+              print("Missing references:", missing)
+              sys.exit(1)
+          PY
+      - name: Modern banner check
+        run: |
+          python - <<'PY'
+          import pathlib, sys
+          text = pathlib.Path("README.md").read_text()
+          if "![Banner]" not in text:
+              print("Expected README banner alt text; add or update banner block.")
+              sys.exit(1)
+          PY

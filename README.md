@@ -1,0 +1,82 @@
+# Venice CLI (Rust)
+
+![Banner](README_banner.png)
+
+A **ship-ready** Rust CLI for **Venice.ai**: chat completions (streaming), **tools/function calling**, characters, and **local chat caching**, with automatic model syncing.
+
+> Venice is OpenAI-compatible, with Venice-specific features under `venice_parameters` and support for tool calls/functions.  
+> The full API Swagger spec is published by Venice. See `docs/UPSTREAM.md` for update commands and provenance.
+
+## Features
+
+- **Automated Model Sync**: Cached diffs and TTL-based refreshes.
+- **Slash Commands**: Interactive REPL with `/init`, `/settings`, `/tools` and more.
+- **Tool Calling**: OpenAI-style tools with local execution (safe built-ins: `calc`, `time_now`).
+- **Governance**: Policies for acceptable use and safety cooked in.
+
+## Installation
+
+### From Source
+
+```bash
+cargo build --release
+./target/release/venice --help
+```
+
+## Configuration
+
+Set `VENICE_API_KEY` in your environment (recommended) or set `api_key` in `~/.config/venice-cli/config.toml`.
+
+**Defaults:**
+
+- Base URL: `https://api.venice.ai/api/v1`
+- Config path: `~/.config/venice-cli/config.toml`
+- Cache DB: `~/.local/share/venice-cli/cache.db`
+
+## Usage
+
+### Quick Start
+
+List models (auto-caches results):
+
+```bash
+venice models list
+```
+
+Start a one-shot chat:
+
+```bash
+venice chat "hello from rust"
+```
+
+Start an interactive REPL with slash commands:
+
+```bash
+venice repl
+```
+
+### Slash Commands (REPL)
+
+- `/init`: Start a new conversation (new cache thread)
+- `/settings`: Show current settings
+- `/character list`: List available characters
+- `/character use <slug>`: Set character
+- `/models refresh`: Fetch latest models
+- `/tools on|off`: Enable/disable tool loop
+- `/exit`: Quit
+
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions.
+
+```bash
+# Run tests
+cargo test
+
+# Run linter
+cargo clippy -- -D warnings
+```
+
+## License
+
+MIT — see `LICENSE`.

@@ -1,0 +1,507 @@
+use crate::api::VeniceClient;
+use crate::cache::Cache;
+use crate::config::Config;
+use crate::tools::{ToolRegistry, ToolResult, ToolRuntimePolicy};
+use anyhow::{anyhow, Result};
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    System,
+    Developer,
+    User,
+    Assistant,
+    Tool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Message {
+    pub role: Role,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<Value>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCall>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolFunction {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub parameters: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolSpec {
+    #[serde(rename = "type")]
+    pub tool_type: String,
+    pub function: ToolFunction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatRequest {
+    pub model: String,
+    pub messages: Vec<Message>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<ToolSpec>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_choice: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub venice_parameters: Option<Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChatResponse {
+    pub choices: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Choice {
+    pub message: AssistantMessage,
+    #[allow(dead_code)]
+    pub finish_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AssistantMessage {
+    #[allow(dead_code)]
+    pub role: String,
+    pub content: Option<String>,
+    #[serde(default)]
+    pub tool_calls: Vec<ToolCall>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub tool_type: String,
+    pub function: ToolCallFunction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolCallFunction {
+    pub name: String,
+    pub arguments: String,
+}
+
+/// Creates (or continues) a local conversation and runs a chat completion, optionally looping through tool calls.
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_one_shot(
+    client: &VeniceClient,
+    cache: Option<&mut Cache>,
+    cfg: &Config,
+    tools: &ToolRegistry,
+    policy: &ToolRuntimePolicy,
+    model: &str,
+    user_message: &str,
+    stream: bool,
+    convo_id: Option<&str>,
+) -> Result<()> {
+    let convo = if let Some(id) = convo_id {
+        Uuid::parse_str(id).map_err(|e| anyhow!("invalid convo id: {e}"))?
+    } else {
+        Uuid::new_v4()
+    };
+
+    if let Some(c) = cache.as_ref() {
+        c.ensure_schema()?;
+    }
+
+    let mut messages: Vec<Message> = vec![];
+    if let Some(sp) = cfg.system_prompt.as_ref() {
+        messages.push(Message {
+            role: Role::System,
+            content: Some(json!(sp)),
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+        });
+    }
+
+    // Append cached history if continuing
+    if let (Some(c), Some(_)) = (cache.as_ref(), convo_id) {
+        let hist = c.convo_messages(convo)?;
+        messages.extend(hist);
+    } else {
+        // New conversation record
+        if let Some(c) = cache.as_ref() {
+            c.convo_create(convo, "session")?;
+        }
+    }
+
+    messages.push(Message {
+        role: Role::User,
+        content: Some(json!(user_message)),
+        name: None,
+        tool_call_id: None,
+        tool_calls: None,
+    });
+
+    if let Some(c) = cache.as_ref() {
+        c.message_put(convo, &messages[messages.len() - 1])?;
+    }
+
+    let mut loop_guard = 0usize;
+    let max_loops = 12usize;
+
+    loop {
+        loop_guard += 1;
+        if loop_guard > max_loops {
+            return Err(anyhow!("tool loop exceeded {max_loops} turns; aborting"));
+        }
+
+        let req = build_request(cfg, tools, policy, model, &messages, stream)?;
+        if stream {
+            // streaming: capture assistant output and tool calls.
+            let streamed = stream_chat(client, req).await?;
+            let tool_calls = if streamed.tool_calls.is_empty() {
+                None
+            } else {
+                Some(streamed.tool_calls)
+            };
+            let m = Message {
+                role: Role::Assistant,
+                content: if streamed.content.is_empty() {
+                    None
+                } else {
+                    Some(json!(streamed.content))
+                },
+                name: None,
+                tool_call_id: None,
+                tool_calls,
+            };
+            messages.push(m.clone());
+            if let Some(c) = cache.as_ref() {
+                c.message_put(convo, &m)?;
+            }
+
+            let Some(tool_calls) = m.tool_calls.clone() else {
+                break;
+            };
+            if !policy.enable_tool_loop {
+                break;
+            }
+
+            for tc in &tool_calls {
+                let args: Value = serde_json::from_str(&tc.function.arguments)
+                    .unwrap_or_else(|_| json!({ "raw": tc.function.arguments }));
+                let res: ToolResult = tools.execute(policy, &tc.function.name, args).await?;
+                let tool_msg = Message {
+                    role: Role::Tool,
+                    content: Some(res.into_value()),
+                    name: Some(tc.function.name.clone()),
+                    tool_call_id: Some(tc.id.clone()),
+                    tool_calls: None,
+                };
+                messages.push(tool_msg.clone());
+                if let Some(c) = cache.as_ref() {
+                    c.message_put(convo, &tool_msg)?;
+                }
+            }
+            continue;
+        }
+
+        let url = client.url("/chat/completions");
+        let resp = client
+            .client
+            .post(url)
+            .json(&req)
+            .send()
+            .await?
+            .error_for_status()?;
+        let json: ChatResponse = resp.json().await?;
+        let choice = json
+            .choices
+            .first()
+            .ok_or_else(|| anyhow!("missing choices"))?;
+        let tool_calls = if choice.message.tool_calls.is_empty() {
+            None
+        } else {
+            Some(choice.message.tool_calls.clone())
+        };
+        if let Some(content) = choice.message.content.as_ref() {
+            println!("{content}");
+        }
+        let m = Message {
+            role: Role::Assistant,
+            content: choice.message.content.as_ref().map(|c| json!(c)),
+            name: None,
+            tool_call_id: None,
+            tool_calls,
+        };
+        messages.push(m.clone());
+        if let Some(c) = cache.as_ref() {
+            c.message_put(convo, &m)?;
+        }
+
+        if !policy.enable_tool_loop || choice.message.tool_calls.is_empty() {
+            break;
+        }
+
+        // Execute tool calls
+        for tc in &choice.message.tool_calls {
+            let args: Value = serde_json::from_str(&tc.function.arguments)
+                .unwrap_or_else(|_| json!({ "raw": tc.function.arguments }));
+
+            let res: ToolResult = tools.execute(policy, &tc.function.name, args).await?;
+            let tool_msg = Message {
+                role: Role::Tool,
+                content: Some(res.into_value()),
+                name: Some(tc.function.name.clone()),
+                tool_call_id: Some(tc.id.clone()),
+                tool_calls: None,
+            };
+            messages.push(tool_msg.clone());
+            if let Some(c) = cache.as_ref() {
+                c.message_put(convo, &tool_msg)?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn build_request(
+    cfg: &Config,
+    tools: &ToolRegistry,
+    policy: &ToolRuntimePolicy,
+    model: &str,
+    messages: &[Message],
+    stream: bool,
+) -> Result<ChatRequest> {
+    let tools_vec = tools.specs();
+    let venice_parameters = json!({
+        "include_venice_system_prompt": cfg.venice_parameters.include_venice_system_prompt,
+        "parallel_tool_calls": cfg.venice_parameters.parallel_tool_calls,
+        "character_slug": cfg.venice_parameters.character_slug,
+        "prompt_cache_key": cfg.venice_parameters.prompt_cache_key,
+    });
+
+    Ok(ChatRequest {
+        model: model.to_string(),
+        messages: messages.to_vec(),
+        tools: if policy.enable_tool_loop {
+            Some(tools_vec)
+        } else {
+            None
+        },
+        tool_choice: None,
+        stream: Some(stream),
+        venice_parameters: Some(venice_parameters),
+    })
+}
+
+#[derive(Debug, Default)]
+struct StreamToolCall {
+    id: Option<String>,
+    tool_type: Option<String>,
+    name: Option<String>,
+    arguments: String,
+}
+
+#[derive(Debug, Default)]
+struct StreamState {
+    content: String,
+    tool_calls: Vec<StreamToolCall>,
+}
+
+struct StreamResult {
+    content: String,
+    tool_calls: Vec<ToolCall>,
+}
+
+async fn stream_chat(client: &VeniceClient, req: ChatRequest) -> Result<StreamResult> {
+    let url = client.url("/chat/completions");
+    let resp = client
+        .client
+        .post(url)
+        .json(&req)
+        .send()
+        .await?
+        .error_for_status()?;
+
+    let mut stream = resp.bytes_stream();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut state = StreamState::default();
+    let mut done = false;
+
+    while let Some(item) = stream.next().await {
+        let b = item?;
+        buf.extend_from_slice(&b);
+        for event in drain_sse_events(&mut buf) {
+            let data = parse_sse_data(&event);
+            if data.is_empty() {
+                continue;
+            }
+            if data.trim() == "[DONE]" {
+                done = true;
+                break;
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(&data) {
+                ingest_stream_value(&mut state, &v);
+            }
+        }
+        if done {
+            break;
+        }
+    }
+
+    println!();
+    let tool_calls = finalize_tool_calls(state.tool_calls);
+    Ok(StreamResult {
+        content: state.content,
+        tool_calls,
+    })
+}
+
+fn drain_sse_events(buf: &mut Vec<u8>) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let Some((pos, sep_len)) = find_sse_boundary(buf) else {
+            break;
+        };
+        let event = buf[..pos].to_vec();
+        buf.drain(..pos + sep_len);
+        out.push(event);
+    }
+    out
+}
+
+fn find_sse_boundary(buf: &[u8]) -> Option<(usize, usize)> {
+    let mut i = 0usize;
+    while i + 1 < buf.len() {
+        if buf[i] == b'\n' && buf[i + 1] == b'\n' {
+            return Some((i, 2));
+        }
+        if i + 3 < buf.len()
+            && buf[i] == b'\r'
+            && buf[i + 1] == b'\n'
+            && buf[i + 2] == b'\r'
+            && buf[i + 3] == b'\n'
+        {
+            return Some((i, 4));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_sse_data(event: &[u8]) -> String {
+    let s = String::from_utf8_lossy(event);
+    let mut data_lines = Vec::new();
+    for line in s.lines() {
+        if let Some(rest) = line.strip_prefix("data:") {
+            data_lines.push(rest.trim_start().to_string());
+        }
+    }
+    data_lines.join("\n")
+}
+
+fn ingest_stream_value(state: &mut StreamState, v: &Value) {
+    if let Some(content) = v
+        .pointer("/choices/0/delta/content")
+        .and_then(|x| x.as_str())
+    {
+        state.content.push_str(content);
+        print!("{content}");
+    } else if let Some(content) = v
+        .pointer("/choices/0/message/content")
+        .and_then(|x| x.as_str())
+    {
+        state.content.push_str(content);
+        print!("{content}");
+    }
+
+    if let Some(tool_calls) = v
+        .pointer("/choices/0/delta/tool_calls")
+        .and_then(|x| x.as_array())
+    {
+        for tc in tool_calls {
+            let index = tc.get("index").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+            while state.tool_calls.len() <= index {
+                state.tool_calls.push(StreamToolCall::default());
+            }
+            let entry = &mut state.tool_calls[index];
+            if let Some(id) = tc.get("id").and_then(|x| x.as_str()) {
+                entry.id = Some(id.to_string());
+            }
+            if let Some(tool_type) = tc.get("type").and_then(|x| x.as_str()) {
+                entry.tool_type = Some(tool_type.to_string());
+            }
+            if let Some(function) = tc.get("function") {
+                if let Some(name) = function.get("name").and_then(|x| x.as_str()) {
+                    entry.name = Some(name.to_string());
+                }
+                if let Some(arguments) = function.get("arguments").and_then(|x| x.as_str()) {
+                    entry.arguments.push_str(arguments);
+                }
+            }
+        }
+    } else if let Some(tool_calls) = v
+        .pointer("/choices/0/message/tool_calls")
+        .and_then(|x| x.as_array())
+    {
+        // Non-delta path, mirror the full message if provided.
+        state.tool_calls.clear();
+        for tc in tool_calls {
+            let entry = StreamToolCall {
+                id: tc.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                tool_type: tc
+                    .get("type")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string()),
+                name: tc
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string()),
+                arguments: tc
+                    .get("function")
+                    .and_then(|f| f.get("arguments"))
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_default(),
+            };
+            state.tool_calls.push(entry);
+        }
+    }
+}
+
+fn finalize_tool_calls(stream_calls: Vec<StreamToolCall>) -> Vec<ToolCall> {
+    let mut out = Vec::new();
+    for tc in stream_calls.into_iter() {
+        let Some(id) = tc.id else {
+            continue;
+        };
+        let Some(name) = tc.name else {
+            continue;
+        };
+        let tool_type = tc.tool_type.unwrap_or_else(|| "function".to_string());
+        let arguments = if tc.arguments.is_empty() {
+            "{}".to_string()
+        } else {
+            tc.arguments
+        };
+        out.push(ToolCall {
+            id,
+            tool_type,
+            function: ToolCallFunction { name, arguments },
+        });
+    }
+    out
+}

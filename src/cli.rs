@@ -1,0 +1,207 @@
+use crate::api::VeniceClient;
+use crate::cache::Cache;
+use crate::config::{Config, ConfigPaths};
+use crate::repl::run_repl;
+use crate::tools::{ToolRegistry, ToolRuntimePolicy};
+use anyhow::{anyhow, Result};
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "venice",
+    version,
+    about = "Venice.ai CLI (Rust): chat, tools, models sync, characters, local cache"
+)]
+pub struct Args {
+    /// Override base URL (default: https://api.venice.ai/api/v1)
+    #[arg(long, env = "VENICE_BASE_URL")]
+    pub base_url: Option<String>,
+
+    /// API key (defaults to env VENICE_API_KEY; config can also store it, but env is recommended)
+    #[arg(long, env = "VENICE_API_KEY")]
+    pub api_key: Option<String>,
+
+    /// Optional tools registry JSON file (OpenAI tools/functions schema)
+    #[arg(long)]
+    pub tools: Option<PathBuf>,
+
+    /// Disable local cache usage (no conversation persistence)
+    #[arg(long)]
+    pub no_cache: bool,
+
+    #[command(subcommand)]
+    pub cmd: Command,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Command {
+    /// One-shot chat completion
+    Chat {
+        /// Message content (user)
+        message: String,
+
+        /// Model id (defaults to config default_model)
+        #[arg(long)]
+        model: Option<String>,
+
+        /// Stream tokens
+        #[arg(long)]
+        stream: bool,
+
+        /// Continue an existing conversation by ID (UUID)
+        #[arg(long)]
+        convo: Option<String>,
+    },
+
+    /// Interactive REPL with slash commands
+    Repl {
+        /// Start in a new conversation
+        #[arg(long)]
+        fresh: bool,
+    },
+
+    /// Models: list/refresh/sync
+    Models {
+        #[command(subcommand)]
+        cmd: ModelsCmd,
+    },
+
+    /// Characters: list/get/use
+    Characters {
+        #[command(subcommand)]
+        cmd: CharactersCmd,
+    },
+
+    /// Show current settings
+    Settings,
+
+    /// Clear local cache database
+    CacheClear,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ModelsCmd {
+    List,
+    Refresh,
+    Diff,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CharactersCmd {
+    List,
+    Get { slug: String },
+    Use { slug: String },
+    Clear,
+}
+
+pub async fn run(args: Args) -> Result<()> {
+    let paths = ConfigPaths::discover()?;
+    let mut cfg = Config::load_or_create(&paths)?;
+
+    if let Some(b) = args.base_url {
+        cfg.base_url = b;
+    }
+    if let Some(k) = args.api_key {
+        cfg.api_key = Some(k);
+    }
+
+    let requires_api_key = !matches!(args.cmd, Command::Settings | Command::CacheClear);
+    if requires_api_key && cfg.api_key.is_none() {
+        return Err(anyhow!(
+            "missing API key: set VENICE_API_KEY or configure api_key in {}",
+            paths.config_file.display()
+        ));
+    }
+
+    let cache = if args.no_cache {
+        None
+    } else {
+        Some(Cache::open(&paths)?)
+    };
+
+    let client = VeniceClient::new(cfg.base_url.clone(), cfg.api_key.clone())?;
+
+    // Tools registry (optional)
+    let tool_registry = if let Some(p) = args.tools.as_ref() {
+        ToolRegistry::from_file(p)?
+    } else {
+        ToolRegistry::builtins()
+    };
+
+    let policy = ToolRuntimePolicy::from_config(&cfg);
+
+    match args.cmd {
+        Command::Chat {
+            message,
+            model,
+            stream,
+            convo,
+        } => {
+            let model = model.unwrap_or_else(|| cfg.default_model.clone());
+            let mut cache = cache;
+            crate::api::chat::chat_one_shot(
+                &client,
+                cache.as_mut(),
+                &cfg,
+                &tool_registry,
+                &policy,
+                &model,
+                &message,
+                stream,
+                convo.as_deref(),
+            )
+            .await
+        }
+        Command::Repl { fresh } => {
+            let mut cache = cache;
+            run_repl(&client, cache.as_mut(), &mut cfg, &tool_registry, fresh).await
+        }
+        Command::Models { cmd } => {
+            let mut cache = cache.ok_or_else(|| anyhow!("models requires cache enabled"))?;
+            match cmd {
+                ModelsCmd::List => crate::api::models::models_list(&client, &mut cache, &cfg).await,
+                ModelsCmd::Refresh => {
+                    crate::api::models::models_refresh(&client, &mut cache, &cfg, true).await
+                }
+                ModelsCmd::Diff => crate::api::models::models_diff(&client, &mut cache, &cfg).await,
+            }
+        }
+        Command::Characters { cmd } => {
+            let mut cache = cache.ok_or_else(|| anyhow!("characters requires cache enabled"))?;
+            match cmd {
+                CharactersCmd::List => {
+                    crate::api::characters::characters_list(&client, &mut cache).await
+                }
+                CharactersCmd::Get { slug } => {
+                    crate::api::characters::characters_get(&client, &slug).await
+                }
+                CharactersCmd::Use { slug } => {
+                    cfg.venice_parameters.character_slug = Some(slug);
+                    cfg.save(&paths)?;
+                    println!("Character set.");
+                    Ok(())
+                }
+                CharactersCmd::Clear => {
+                    cfg.venice_parameters.character_slug = None;
+                    cfg.save(&paths)?;
+                    println!("Character cleared.");
+                    Ok(())
+                }
+            }
+        }
+        Command::Settings => {
+            println!("{}", cfg.redacted_pretty_toml()?);
+            Ok(())
+        }
+        Command::CacheClear => {
+            if let Some(mut c) = cache {
+                c.clear_all()?;
+                println!("Cache cleared.");
+                Ok(())
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
