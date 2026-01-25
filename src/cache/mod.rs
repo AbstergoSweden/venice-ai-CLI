@@ -1,3 +1,3 @@
 mod sqlite;
 
-pub use sqlite::{Cache, ConversationRecord};
+pub use sqlite::{Cache, ConversationRecord, ModelStats};

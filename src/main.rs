@@ -4,6 +4,8 @@ mod cli;
 mod config;
 mod history;
 mod repl;
+mod stats;
+mod settings;
 mod slash;
 mod tools;
 

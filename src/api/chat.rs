@@ -1,6 +1,7 @@
 use crate::api::VeniceClient;
 use crate::cache::Cache;
 use crate::config::Config;
+use crate::settings::Settings;
 use crate::tools::{ToolRegistry, ToolResult, ToolRuntimePolicy};
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
@@ -8,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::time::timeout;
+use std::time::Instant;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,12 +65,22 @@ pub struct ChatRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_options: Option<StreamOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub venice_parameters: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_usage: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChatResponse {
     pub choices: Vec<Choice>,
+    #[serde(default)]
+    pub usage: Option<Usage>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -88,6 +100,21 @@ pub struct AssistantMessage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Usage {
+    pub completion_tokens: i64,
+    pub prompt_tokens: i64,
+    pub total_tokens: i64,
+    #[serde(default)]
+    pub prompt_tokens_details: Option<PromptTokensDetails>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PromptTokensDetails {
+    pub cached_tokens: Option<i64>,
+    pub cache_creation_input_tokens: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
     #[serde(rename = "type")]
@@ -101,15 +128,13 @@ pub struct ToolCallFunction {
     pub arguments: String,
 }
 
-const TOOL_EXEC_TIMEOUT: Duration = Duration::from_secs(30);
-const TOOL_RESULT_MAX_BYTES: usize = 32 * 1024;
-
 /// Creates (or continues) a local conversation and runs a chat completion, optionally looping through tool calls.
 #[allow(clippy::too_many_arguments)]
 pub async fn chat_one_shot(
     client: &VeniceClient,
     cache: Option<&mut Cache>,
     cfg: &Config,
+    settings: &Settings,
     tools: &ToolRegistry,
     policy: &ToolRuntimePolicy,
     model: &str,
@@ -176,7 +201,11 @@ pub async fn chat_one_shot(
     }
 
     let mut loop_guard = 0usize;
-    let max_loops = cfg.max_tool_loops;
+    let max_loops = if settings.model.skip_loop_detection {
+        usize::MAX
+    } else {
+        cfg.max_tool_loops.max(1)
+    };
 
     loop {
         loop_guard += 1;
@@ -184,10 +213,19 @@ pub async fn chat_one_shot(
             return Err(anyhow!("tool loop exceeded {max_loops} turns; aborting"));
         }
 
-        let req = build_request(cfg, tools, policy, model, &messages, stream)?;
+        let req = build_request(cfg, settings, tools, policy, model, &messages, stream)?;
         if stream {
+            let started = Instant::now();
             // streaming: capture assistant output and tool calls.
-            let streamed = stream_chat(client, req).await?;
+            let streamed = match stream_chat(client, req).await {
+                Ok(s) => s,
+                Err(err) => {
+                    if let Some(c) = cache.as_ref() {
+                        let _ = c.stats_record(model, None, started.elapsed().as_millis(), false);
+                    }
+                    return Err(err);
+                }
+            };
             let tool_calls = if streamed.tool_calls.is_empty() {
                 None
             } else {
@@ -207,6 +245,16 @@ pub async fn chat_one_shot(
             messages.push(m.clone());
             if let Some(c) = cache.as_ref() {
                 c.message_put(convo, &m)?;
+                if settings.model.track_usage {
+                    let _ = c.stats_record(
+                        model,
+                        streamed.usage.as_ref(),
+                        started.elapsed().as_millis(),
+                        true,
+                    );
+                } else {
+                    let _ = c.stats_record(model, None, started.elapsed().as_millis(), true);
+                }
             }
 
             let Some(tool_calls) = m.tool_calls.clone() else {
@@ -217,7 +265,7 @@ pub async fn chat_one_shot(
             }
 
             for tc in &tool_calls {
-                let res = run_tool_call(tools, policy, tc).await;
+                let res = run_tool_call(cfg, tools, policy, tc).await;
                 let tool_msg = Message {
                     role: Role::Tool,
                     content: Some(res),
@@ -234,13 +282,37 @@ pub async fn chat_one_shot(
         }
 
         let url = client.url("/chat/completions");
-        let resp = client
-            .execute_with_retry(
-                client.client.post(url).json(&req)
-            )
-            .await?
-            .error_for_status()?;
-        let json: ChatResponse = resp.json().await?;
+        let started = Instant::now();
+        let resp = match client
+            .execute_with_retry(client.client.post(url).json(&req))
+            .await
+        {
+            Ok(resp) => resp,
+            Err(err) => {
+                if let Some(c) = cache.as_ref() {
+                    let _ = c.stats_record(model, None, started.elapsed().as_millis(), false);
+                }
+                return Err(err);
+            }
+        };
+        let resp = match resp.error_for_status() {
+            Ok(resp) => resp,
+            Err(err) => {
+                if let Some(c) = cache.as_ref() {
+                    let _ = c.stats_record(model, None, started.elapsed().as_millis(), false);
+                }
+                return Err(err.into());
+            }
+        };
+        let json: ChatResponse = match resp.json().await {
+            Ok(v) => v,
+            Err(err) => {
+                if let Some(c) = cache.as_ref() {
+                    let _ = c.stats_record(model, None, started.elapsed().as_millis(), false);
+                }
+                return Err(err.into());
+            }
+        };
         let choice = json
             .choices
             .first()
@@ -263,6 +335,16 @@ pub async fn chat_one_shot(
         messages.push(m.clone());
         if let Some(c) = cache.as_ref() {
             c.message_put(convo, &m)?;
+            if settings.model.track_usage {
+                let _ = c.stats_record(
+                    model,
+                    json.usage.as_ref(),
+                    started.elapsed().as_millis(),
+                    true,
+                );
+            } else {
+                let _ = c.stats_record(model, None, started.elapsed().as_millis(), true);
+            }
         }
 
         if !policy.enable_tool_loop || choice.message.tool_calls.is_empty() {
@@ -271,7 +353,7 @@ pub async fn chat_one_shot(
 
         // Execute tool calls
         for tc in &choice.message.tool_calls {
-            let res = run_tool_call(tools, policy, tc).await;
+            let res = run_tool_call(cfg, tools, policy, tc).await;
             let tool_msg = Message {
                 role: Role::Tool,
                 content: Some(res),
@@ -291,6 +373,7 @@ pub async fn chat_one_shot(
 
 fn build_request(
     cfg: &Config,
+    settings: &Settings,
     tools: &ToolRegistry,
     policy: &ToolRuntimePolicy,
     model: &str,
@@ -299,6 +382,13 @@ fn build_request(
 ) -> Result<ChatRequest> {
     let tools_vec = tools.specs();
     let venice_parameters = build_venice_parameters(cfg);
+    let stream_options = if stream && settings.model.track_usage {
+        Some(StreamOptions {
+            include_usage: Some(true),
+        })
+    } else {
+        None
+    };
 
     Ok(ChatRequest {
         model: model.to_string(),
@@ -310,6 +400,7 @@ fn build_request(
         },
         tool_choice: None,
         stream: Some(stream),
+        stream_options,
         venice_parameters: Some(venice_parameters),
     })
 }
@@ -324,6 +415,7 @@ fn build_venice_parameters(cfg: &Config) -> Value {
 }
 
 async fn run_tool_call(
+    cfg: &Config,
     tools: &ToolRegistry,
     policy: &ToolRuntimePolicy,
     tc: &ToolCall,
@@ -331,8 +423,9 @@ async fn run_tool_call(
     let args: Value = serde_json::from_str(&tc.function.arguments)
         .unwrap_or_else(|_| json!({ "raw": tc.function.arguments }));
 
-    let res = match timeout(TOOL_EXEC_TIMEOUT, tools.execute(policy, &tc.function.name, args)).await
-    {
+    let timeout_secs = cfg.tool_exec_timeout_secs.max(1);
+    let exec_timeout = Duration::from_secs(timeout_secs);
+    let res = match timeout(exec_timeout, tools.execute(policy, &tc.function.name, args)).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => ToolResult::handler_error(
             &e.to_string(),
@@ -342,29 +435,30 @@ async fn run_tool_call(
             "tool execution timed out",
             Some(json!({
                 "tool_name": &tc.function.name,
-                "timeout_seconds": TOOL_EXEC_TIMEOUT.as_secs()
+                "timeout_seconds": timeout_secs
             }))
         ),
     };
 
-    cap_tool_result(res.into_value())
+    let max_bytes = cfg.tool_result_max_bytes.max(1) as usize;
+    cap_tool_result(res.into_value(), max_bytes)
 }
 
-fn cap_tool_result(value: Value) -> Value {
+fn cap_tool_result(value: Value, max_bytes: usize) -> Value {
     let Ok(bytes) = serde_json::to_vec(&value) else {
         return json!({
             "ok": false,
             "result": { "error": "tool result serialization failed" }
         });
     };
-    if bytes.len() <= TOOL_RESULT_MAX_BYTES {
+    if bytes.len() <= max_bytes {
         return value;
     }
     json!({
         "ok": false,
         "result": {
             "error": "tool result too large",
-            "max_bytes": TOOL_RESULT_MAX_BYTES,
+            "max_bytes": max_bytes,
             "actual_bytes": bytes.len()
         }
     })
@@ -382,11 +476,13 @@ struct StreamToolCall {
 struct StreamState {
     content: String,
     tool_calls: Vec<StreamToolCall>,
+    usage: Option<Usage>,
 }
 
 struct StreamResult {
     content: String,
     tool_calls: Vec<ToolCall>,
+    usage: Option<Usage>,
 }
 
 async fn stream_chat(client: &VeniceClient, req: ChatRequest) -> Result<StreamResult> {
@@ -429,6 +525,7 @@ async fn stream_chat(client: &VeniceClient, req: ChatRequest) -> Result<StreamRe
     Ok(StreamResult {
         content: state.content,
         tool_calls,
+        usage: state.usage,
     })
 }
 
@@ -541,6 +638,16 @@ fn ingest_stream_value(state: &mut StreamState, v: &Value) {
                     .unwrap_or_default(),
             };
             state.tool_calls.push(entry);
+        }
+    }
+
+    if let Some(usage_val) = v.get("usage") {
+        if let Ok(usage) = serde_json::from_value::<Usage>(usage_val.clone()) {
+            state.usage = Some(usage);
+        }
+    } else if let Some(usage_val) = v.pointer("/choices/0/usage") {
+        if let Ok(usage) = serde_json::from_value::<Usage>(usage_val.clone()) {
+            state.usage = Some(usage);
         }
     }
 }

@@ -1,14 +1,51 @@
-use crate::api::chat::{Message, Role};
+use crate::api::chat::{Message, Role, Usage};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 4;
 
 pub struct Cache {
     conn: Connection,
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn add_column_if_missing(conn: &Connection, table: &str, column_def: &str) -> Result<()> {
+    let column = column_def
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_string();
+    if has_column(conn, table, &column)? {
+        return Ok(());
+    }
+    conn.execute(
+        &format!("ALTER TABLE {table} ADD COLUMN {column_def}"),
+        [],
+    )?;
+    Ok(())
+}
+
+fn has_table(conn: &Connection, table: &str) -> Result<bool> {
+    let exists: i64 = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [table],
+        |row| row.get(0),
+    )?;
+    Ok(exists == 1)
 }
 
 #[derive(Debug, Clone)]
@@ -29,6 +66,20 @@ pub struct ConversationRecord {
     pub model: Option<String>,
     pub parameters_json: Option<String>,
     pub character_slug: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ModelStats {
+    pub model: String,
+    pub request_count: i64,
+    pub error_count: i64,
+    pub total_latency_ms: i64,
+    pub avg_latency_ms: f64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub total_tokens: i64,
+    pub cached_tokens: i64,
+    pub cache_creation_input_tokens: i64,
 }
 
 impl Cache {
@@ -83,6 +134,19 @@ impl Cache {
               fetched_at TEXT NOT NULL,
               json TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS model_stats (
+              model TEXT PRIMARY KEY,
+              request_count INTEGER NOT NULL,
+              error_count INTEGER NOT NULL,
+              total_latency_ms INTEGER NOT NULL,
+              prompt_tokens INTEGER NOT NULL,
+              completion_tokens INTEGER NOT NULL,
+              total_tokens INTEGER NOT NULL,
+              cached_tokens INTEGER NOT NULL,
+              cache_creation_input_tokens INTEGER NOT NULL,
+              updated_at TEXT NOT NULL
+            );
             "#,
         )?;
 
@@ -99,7 +163,11 @@ impl Cache {
 
         // If no version exists, this is a new database - initialize to current version
         if current_version == 0 {
-            self.set_schema_version(SCHEMA_VERSION)?;
+            let detected = self.detect_schema_version()?;
+            self.set_schema_version(detected)?;
+            if detected < SCHEMA_VERSION {
+                self.run_migrations(detected)?;
+            }
             return Ok(());
         }
 
@@ -140,18 +208,58 @@ impl Cache {
     }
 
     fn run_migrations(&self, from_version: i32) -> Result<()> {
-        // For now, we just need to handle the migration from version 0 to 1
-        // Version 1 includes all the current schema elements
+        let tx = self.conn.unchecked_transaction()?;
 
-        if from_version < 1 {
-            // Version 1 includes all required tables and columns in the base schema
-            self.set_schema_version(1)?;
+        if from_version < 2 {
+            add_column_if_missing(&tx, "conversations", "model TEXT")?;
+            add_column_if_missing(&tx, "conversations", "parameters_json TEXT")?;
+            add_column_if_missing(&tx, "conversations", "character_slug TEXT")?;
+            self.set_schema_version(2)?;
         }
 
-        // Future migrations would go here as we increment SCHEMA_VERSION
-        // e.g., if we add version 2, 3, etc.
+        if from_version < 3 {
+            add_column_if_missing(&tx, "messages", "tool_calls_json TEXT")?;
+            self.set_schema_version(3)?;
+        }
 
+        if from_version < 4 {
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS model_stats (
+                  model TEXT PRIMARY KEY,
+                  request_count INTEGER NOT NULL,
+                  error_count INTEGER NOT NULL,
+                  total_latency_ms INTEGER NOT NULL,
+                  prompt_tokens INTEGER NOT NULL,
+                  completion_tokens INTEGER NOT NULL,
+                  total_tokens INTEGER NOT NULL,
+                  cached_tokens INTEGER NOT NULL,
+                  cache_creation_input_tokens INTEGER NOT NULL,
+                  updated_at TEXT NOT NULL
+                )",
+                [],
+            )?;
+            self.set_schema_version(4)?;
+        }
+
+        tx.commit()?;
         Ok(())
+    }
+
+    fn detect_schema_version(&self) -> Result<i32> {
+        let mut version = 1;
+        if has_column(&self.conn, "conversations", "model")?
+            && has_column(&self.conn, "conversations", "parameters_json")?
+            && has_column(&self.conn, "conversations", "character_slug")?
+        {
+            version = 2;
+        }
+        if has_column(&self.conn, "messages", "tool_calls_json")? {
+            version = 3;
+        }
+        if has_table(&self.conn, "model_stats")? {
+            version = 4;
+        }
+        Ok(version)
     }
 
     pub fn clear_all(&mut self) -> Result<()> {
@@ -161,6 +269,7 @@ impl Cache {
             DELETE FROM conversations;
             DELETE FROM models_cache;
             DELETE FROM characters_cache;
+            DELETE FROM model_stats;
             "#,
         )?;
         Ok(())
@@ -312,6 +421,93 @@ impl Cache {
             })
         })?;
 
+        let mut out = vec![];
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn stats_record(
+        &self,
+        model: &str,
+        usage: Option<&Usage>,
+        latency_ms: u128,
+        ok: bool,
+    ) -> Result<()> {
+        let prompt_tokens = usage.map(|u| u.prompt_tokens).unwrap_or(0) as i64;
+        let completion_tokens = usage.map(|u| u.completion_tokens).unwrap_or(0) as i64;
+        let total_tokens = usage.map(|u| u.total_tokens).unwrap_or(0) as i64;
+        let cached_tokens = usage
+            .and_then(|u| u.prompt_tokens_details.as_ref())
+            .and_then(|d| d.cached_tokens)
+            .unwrap_or(0) as i64;
+        let cache_creation_input_tokens = usage
+            .and_then(|u| u.prompt_tokens_details.as_ref())
+            .and_then(|d| d.cache_creation_input_tokens)
+            .unwrap_or(0) as i64;
+        let now = Utc::now().to_rfc3339();
+        let error_count = if ok { 0 } else { 1 };
+
+        self.conn.execute(
+            "INSERT INTO model_stats (
+                model,
+                request_count,
+                error_count,
+                total_latency_ms,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+                cached_tokens,
+                cache_creation_input_tokens,
+                updated_at
+            ) VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            ON CONFLICT(model) DO UPDATE SET
+                request_count = request_count + 1,
+                error_count = error_count + excluded.error_count,
+                total_latency_ms = total_latency_ms + excluded.total_latency_ms,
+                prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+                completion_tokens = completion_tokens + excluded.completion_tokens,
+                total_tokens = total_tokens + excluded.total_tokens,
+                cached_tokens = cached_tokens + excluded.cached_tokens,
+                cache_creation_input_tokens = cache_creation_input_tokens + excluded.cache_creation_input_tokens,
+                updated_at = excluded.updated_at",
+            params![
+                model,
+                error_count,
+                latency_ms as i64,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+                cached_tokens,
+                cache_creation_input_tokens,
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn stats_list(&self) -> Result<Vec<ModelStats>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT model, request_count, error_count, total_latency_ms, prompt_tokens, completion_tokens,
+                    total_tokens, cached_tokens, cache_creation_input_tokens
+             FROM model_stats
+             ORDER BY model ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(ModelStats {
+                model: row.get(0)?,
+                request_count: row.get(1)?,
+                error_count: row.get(2)?,
+                total_latency_ms: row.get(3)?,
+                avg_latency_ms: 0.0,
+                prompt_tokens: row.get(4)?,
+                completion_tokens: row.get(5)?,
+                total_tokens: row.get(6)?,
+                cached_tokens: row.get(7)?,
+                cache_creation_input_tokens: row.get(8)?,
+            })
+        })?;
         let mut out = vec![];
         for r in rows {
             out.push(r?);

@@ -87,6 +87,22 @@ pub async fn models_diff(client: &VeniceClient, cache: &mut Cache, _cfg: &Config
     Ok(())
 }
 
+pub fn models_contains(cache: &Cache, id: &str) -> Result<bool> {
+    let (_, models) = cache.models_get()?;
+    let mut iter: Vec<Value> = vec![];
+    if let Some(arr) = models.as_array() {
+        iter = arr.clone();
+    } else if let Some(arr) = models.get("data").and_then(|v| v.as_array()) {
+        iter = arr.clone();
+    }
+    for m in iter {
+        if m.get("id").and_then(|v| v.as_str()) == Some(id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn extract_ids(v: &Value) -> std::collections::HashSet<String> {
     use std::collections::HashSet;
     let mut out = HashSet::new();

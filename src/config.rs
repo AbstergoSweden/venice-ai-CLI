@@ -119,6 +119,14 @@ pub struct Config {
     /// Maximum number of tool loops allowed in a single chat completion.
     #[serde(default = "default_max_tool_loops")]
     pub max_tool_loops: usize,
+
+    /// Tool execution timeout in seconds.
+    #[serde(default = "default_tool_exec_timeout_secs")]
+    pub tool_exec_timeout_secs: u64,
+
+    /// Maximum tool result size in bytes.
+    #[serde(default = "default_tool_result_max_bytes")]
+    pub tool_result_max_bytes: u64,
 }
 
 fn default_base_url() -> String {
@@ -135,6 +143,12 @@ fn default_characters_ttl_hours() -> u64 {
 }
 pub fn default_max_tool_loops() -> usize {
     12
+}
+pub fn default_tool_exec_timeout_secs() -> u64 {
+    30
+}
+pub fn default_tool_result_max_bytes() -> u64 {
+    32 * 1024
 }
 
 impl Config {
@@ -154,6 +168,8 @@ impl Config {
                 models_ttl_hours: default_models_ttl_hours(),
                 characters_ttl_hours: default_characters_ttl_hours(),
                 max_tool_loops: default_max_tool_loops(),
+                tool_exec_timeout_secs: default_tool_exec_timeout_secs(),
+                tool_result_max_bytes: default_tool_result_max_bytes(),
             };
             cfg.save(paths)?;
             Ok(cfg)

@@ -1,5 +1,6 @@
 use super::{ToolHandler, ToolResult};
 use crate::api::chat::{ToolFunction, ToolSpec};
+use crate::api::{base_client_builder, user_agent_value};
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
 use serde_json::json;
@@ -110,15 +111,16 @@ pub fn builtins() -> (Vec<ToolSpec>, HashMap<String, ToolHandler>) {
             let resolved_ip = resolve_public_ip(&host, port).await?;
             let resolved_addr = std::net::SocketAddr::new(resolved_ip, port);
 
-            let resp = reqwest::Client::builder()
-                .no_proxy()
+            let client = base_client_builder()
                 .timeout(std::time::Duration::from_secs(30))
                 .redirect(reqwest::redirect::Policy::none())
                 .resolve(host.as_str(), resolved_addr)
-                .build()?
-                .get(parsed)
-                .send()
-                .await?;
+                .build()?;
+            let mut req = client.get(parsed);
+            if let Ok(ua) = user_agent_value() {
+                req = req.header(reqwest::header::USER_AGENT, ua);
+            }
+            let resp = req.send().await?;
             let status = resp.status().as_u16();
             let mut stream = resp.bytes_stream();
             let mut buf: Vec<u8> = Vec::new();

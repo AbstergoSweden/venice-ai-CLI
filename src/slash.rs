@@ -3,13 +3,18 @@ pub enum Slash {
     Init,
     Exit,
     Help,
-    Settings,
+    SettingsShow,
+    SettingsList,
+    SettingsSet { key: String, value: String },
+    SettingsPath,
     SystemPrompt(String),
     SystemPromptSave,
     SystemPromptClear,
     CharacterList,
     CharacterUse(String),
     CharacterClear,
+    ModelList,
+    ModelUse(String),
     ModelsRefresh,
     ToolsList,
     ToolsOn,
@@ -17,6 +22,7 @@ pub enum Slash {
     HistoryList,
     HistoryShow(String),
     HistoryExport { id: String, format: Option<String> },
+    Stats,
     Unknown(String),
 }
 
@@ -28,7 +34,21 @@ pub fn parse(line: &str) -> Slash {
         "/init" => Slash::Init,
         "/exit" | "/quit" => Slash::Exit,
         "/help" => Slash::Help,
-        "/settings" => Slash::Settings,
+        "/settings" => match parts.next().unwrap_or("") {
+            "" | "show" => Slash::SettingsShow,
+            "list" => Slash::SettingsList,
+            "path" => Slash::SettingsPath,
+            "set" => {
+                let key = parts.next().unwrap_or("").to_string();
+                let value = parts.next().unwrap_or("").to_string();
+                if key.is_empty() || value.is_empty() {
+                    Slash::Unknown("/settings set".to_string())
+                } else {
+                    Slash::SettingsSet { key, value }
+                }
+            }
+            other => Slash::Unknown(format!("/settings {other}")),
+        },
         "/system_prompt" => {
             let args: Vec<_> = parts.collect();
             match args.as_slice() {
@@ -45,6 +65,14 @@ pub fn parse(line: &str) -> Slash {
             },
             "clear" => Slash::CharacterClear,
             other => Slash::Unknown(format!("/character {other}")),
+        },
+        "/model" => match parts.next().unwrap_or("") {
+            "list" => Slash::ModelList,
+            "use" => match parts.next() {
+                Some(id) => Slash::ModelUse(id.to_string()),
+                None => Slash::Unknown("/model use".to_string()),
+            },
+            other => Slash::Unknown(format!("/model {other}")),
         },
         "/models" => match parts.next().unwrap_or("") {
             "refresh" => Slash::ModelsRefresh,
@@ -71,6 +99,7 @@ pub fn parse(line: &str) -> Slash {
             },
             other => Slash::Unknown(format!("/history {other}")),
         },
+        "/stats" => Slash::Stats,
         other => Slash::Unknown(other.to_string()),
     }
 }

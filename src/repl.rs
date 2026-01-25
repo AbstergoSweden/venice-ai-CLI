@@ -3,7 +3,9 @@ use crate::api::VeniceClient;
 use crate::cache::Cache;
 use crate::config::{Config, ConfigPaths};
 use crate::history::{self, ExportFormat};
+use crate::settings::Settings;
 use crate::slash::{self, Slash};
+use crate::stats;
 use crate::tools::{ToolRegistry, ToolRuntimePolicy};
 use anyhow::{anyhow, Result};
 use rustyline::error::ReadlineError;
@@ -14,6 +16,7 @@ pub async fn run_repl(
     client: &VeniceClient,
     mut cache: Option<&mut Cache>,
     cfg: &mut Config,
+    settings: &mut Settings,
     tools: &ToolRegistry,
     fresh: bool,
 ) -> Result<()> {
@@ -24,7 +27,7 @@ pub async fn run_repl(
     let mut policy = ToolRuntimePolicy::from_config(cfg);
     let mut editor = DefaultEditor::new()?;
     println!("Venice REPL. Type /exit to quit.");
-    println!("Slash: /help /init /settings /system_prompt <text>|save|clear /character list|use|clear /models refresh /tools list|on|off /history list|show|export");
+    println!("Slash: /help /init /settings [show|list|set|path] /system_prompt <text>|save|clear /character list|use|clear /model list|use /models refresh /tools list|on|off /history list|show|export /stats");
 
     let mut convo = Uuid::new_v4();
     let mut resumed = false;
@@ -60,12 +63,14 @@ pub async fn run_repl(
                             println!("Commands:");
                             println!("  /help");
                             println!("  /init");
-                            println!("  /settings");
+                            println!("  /settings [show|list|set <key> <true|false>|path]");
                             println!("  /system_prompt <text>|save|clear");
                             println!("  /character list|use|clear");
+                            println!("  /model list|use <id>");
                             println!("  /models refresh");
                             println!("  /tools list|on|off");
                             println!("  /history list|show|export");
+                            println!("  /stats");
                         }
                         Slash::Init => {
                             convo = Uuid::new_v4();
@@ -74,8 +79,25 @@ pub async fn run_repl(
                             }
                             println!("New conversation: {convo}");
                         }
-                        Slash::Settings => {
-                            println!("{}", cfg.redacted_pretty_toml()?);
+                        Slash::SettingsShow => {
+                            println!("{}", settings.to_pretty_json()?);
+                        }
+                        Slash::SettingsList => {
+                            for (key, value) in settings.list() {
+                                println!("{key}\t{value}");
+                            }
+                        }
+                        Slash::SettingsSet { key, value } => {
+                            let enabled = crate::cli::parse_bool(&value)?;
+                            settings.set_bool(&key, enabled)?;
+                            let paths = ConfigPaths::discover()?;
+                            settings.save(&paths)?;
+                            println!("Settings updated: {key}");
+                        }
+                        Slash::SettingsPath => {
+                            let paths = ConfigPaths::discover()?;
+                            let path = Settings::path(&paths)?;
+                            println!("{}", path.display());
                         }
                         Slash::SystemPrompt(s) => {
                             cfg.system_prompt = if s.trim().is_empty() { None } else { Some(s) };
@@ -112,6 +134,34 @@ pub async fn run_repl(
                             let paths = ConfigPaths::discover()?;
                             cfg.save(&paths)?;
                             println!("Character cleared.");
+                        }
+                        Slash::ModelList => {
+                            if let Some(c) = cache.as_deref_mut() {
+                                crate::api::models::models_list(client, c, cfg).await?;
+                            } else {
+                                println!("cache disabled; cannot list models");
+                            }
+                        }
+                        Slash::ModelUse(model_id) => {
+                            if model_id.trim().is_empty() {
+                                println!("Usage: /model use <id>");
+                            } else {
+                                if let Some(c) = cache.as_deref_mut() {
+                                    if let Err(err) =
+                                        crate::api::models::models_refresh(client, c, cfg, false)
+                                            .await
+                                    {
+                                        eprintln!("models refresh failed: {err}");
+                                    }
+                                    if !crate::api::models::models_contains(c, &model_id)? {
+                                        eprintln!("warning: model not found in cache: {model_id}");
+                                    }
+                                }
+                                cfg.default_model = model_id.clone();
+                                let paths = ConfigPaths::discover()?;
+                                cfg.save(&paths)?;
+                                println!("Default model set: {model_id}");
+                            }
                         }
                         Slash::ModelsRefresh => {
                             if let Some(c) = cache.as_deref_mut() {
@@ -182,13 +232,24 @@ pub async fn run_repl(
                                 println!("cache disabled; history unavailable");
                             }
                         }
+                        Slash::Stats => {
+                            if let Some(c) = cache.as_deref() {
+                                stats::print_stats(c)?;
+                            } else {
+                                println!("cache disabled; stats unavailable");
+                            }
+                        }
                         Slash::Unknown(x) => {
                             if x == "/character use" {
                                 println!("Usage: /character use <slug>");
+                            } else if x == "/model use" {
+                                println!("Usage: /model use <id>");
                             } else if x == "/history show" {
                                 println!("Usage: /history show <conversation_id>");
                             } else if x == "/history export" {
                                 println!("Usage: /history export <conversation_id> [json|md]");
+                            } else if x == "/settings set" {
+                                println!("Usage: /settings set <key> <true|false>");
                             } else {
                                 println!("Unknown slash command: {x}");
                             }
@@ -202,6 +263,7 @@ pub async fn run_repl(
                     client,
                     cache.as_deref_mut(),
                     cfg,
+                    settings,
                     tools,
                     &policy,
                     &cfg.default_model,

@@ -1,8 +1,13 @@
 use crate::api::VeniceClient;
 use crate::cache::Cache;
-use crate::config::{Config, ConfigPaths, default_max_tool_loops};
+use crate::config::{
+    default_max_tool_loops, default_tool_exec_timeout_secs, default_tool_result_max_bytes, Config,
+    ConfigPaths,
+};
 use crate::history::{self, ExportFormat};
 use crate::repl::run_repl;
+use crate::settings::Settings;
+use crate::stats;
 use crate::tools::{ToolRegistry, ToolRuntimePolicy};
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
@@ -75,7 +80,10 @@ pub enum Command {
     },
 
     /// Show current settings
-    Settings,
+    Settings {
+        #[command(subcommand)]
+        cmd: SettingsCmd,
+    },
 
     /// Clear local cache database
     CacheClear,
@@ -97,6 +105,9 @@ pub enum Command {
         #[command(subcommand)]
         cmd: ConfigCmd,
     },
+
+    /// Stats: usage and latency summary
+    Stats,
 }
 
 #[derive(Subcommand, Debug)]
@@ -140,6 +151,15 @@ pub enum ConfigCmd {
     Clear { key: String },
 }
 
+#[derive(Subcommand, Debug)]
+pub enum SettingsCmd {
+    Show,
+    Path,
+    List,
+    Set { key: String, value: String },
+    Reset,
+}
+
 pub async fn run(args: Args) -> Result<()> {
     let paths = ConfigPaths::discover()?;
     let mut cfg = Config::load_or_create(&paths)?;
@@ -153,11 +173,12 @@ pub async fn run(args: Args) -> Result<()> {
 
     let requires_api_key = !matches!(
         args.cmd,
-        Command::Settings
+        Command::Settings { .. }
             | Command::CacheClear
             | Command::Tools { .. }
             | Command::History { .. }
             | Command::Config { .. }
+            | Command::Stats
     );
     if requires_api_key && cfg.api_key.is_none() {
         return Err(anyhow!(
@@ -177,6 +198,8 @@ pub async fn run(args: Args) -> Result<()> {
     } else {
         None
     };
+
+    let mut settings = Settings::load_or_create(&paths)?;
 
     // Tools registry (optional)
     let tool_registry = if let Some(p) = args.tools.as_ref() {
@@ -200,6 +223,7 @@ pub async fn run(args: Args) -> Result<()> {
                 client.as_ref().expect("client required"),
                 cache.as_mut(),
                 &cfg,
+                &settings,
                 &tool_registry,
                 &policy,
                 &model,
@@ -216,6 +240,7 @@ pub async fn run(args: Args) -> Result<()> {
                 client.as_ref().expect("client required"),
                 cache.as_mut(),
                 &mut cfg,
+                &mut settings,
                 &tool_registry,
                 fresh,
             )
@@ -283,10 +308,36 @@ pub async fn run(args: Args) -> Result<()> {
                 }
             }
         }
-        Command::Settings => {
-            println!("{}", cfg.redacted_pretty_toml()?);
-            Ok(())
-        }
+        Command::Settings { cmd } => match cmd {
+            SettingsCmd::Show => {
+                println!("{}", settings.to_pretty_json()?);
+                Ok(())
+            }
+            SettingsCmd::Path => {
+                let path = Settings::path(&paths)?;
+                println!("{}", path.display());
+                Ok(())
+            }
+            SettingsCmd::List => {
+                for (key, value) in settings.list() {
+                    println!("{key}\t{value}");
+                }
+                Ok(())
+            }
+            SettingsCmd::Set { key, value } => {
+                let enabled = parse_bool(&value)?;
+                settings.set_bool(&key, enabled)?;
+                settings.save(&paths)?;
+                println!("Settings updated: {key}");
+                Ok(())
+            }
+            SettingsCmd::Reset => {
+                settings = Settings::default();
+                settings.save(&paths)?;
+                println!("Settings reset.");
+                Ok(())
+            }
+        },
         Command::CacheClear => {
             if let Some(mut c) = cache {
                 c.clear_all()?;
@@ -355,6 +406,11 @@ pub async fn run(args: Args) -> Result<()> {
                 Ok(())
             }
         },
+        Command::Stats => {
+            let cache = cache.ok_or_else(|| anyhow!("stats requires cache enabled"))?;
+            stats::print_stats(&cache)?;
+            Ok(())
+        }
     }
 }
 
@@ -385,6 +441,16 @@ fn apply_config_set(cfg: &mut Config, key: &str, value: &str) -> Result<()> {
             cfg.max_tool_loops = value
                 .parse()
                 .map_err(|_| anyhow!("max_tool_loops must be an integer"))?
+        }
+        "tool_exec_timeout_secs" => {
+            cfg.tool_exec_timeout_secs = value
+                .parse()
+                .map_err(|_| anyhow!("tool_exec_timeout_secs must be an integer"))?
+        }
+        "tool_result_max_bytes" => {
+            cfg.tool_result_max_bytes = value
+                .parse()
+                .map_err(|_| anyhow!("tool_result_max_bytes must be an integer"))?
         }
         "tool_loop" => {
             cfg.tool_policy.enable_tool_loop = parse_bool(value)?;
@@ -425,12 +491,18 @@ fn apply_config_clear(cfg: &mut Config, key: &str) -> Result<()> {
         "max_tool_loops" => {
             cfg.max_tool_loops = default_max_tool_loops();
         }
+        "tool_exec_timeout_secs" => {
+            cfg.tool_exec_timeout_secs = default_tool_exec_timeout_secs();
+        }
+        "tool_result_max_bytes" => {
+            cfg.tool_result_max_bytes = default_tool_result_max_bytes();
+        }
         _ => return Err(anyhow!("unsupported config key: {key}")),
     }
     Ok(())
 }
 
-fn parse_bool(value: &str) -> Result<bool> {
+pub fn parse_bool(value: &str) -> Result<bool> {
     match value.to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" | "on" => Ok(true),
         "false" | "0" | "no" | "off" => Ok(false),

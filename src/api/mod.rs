@@ -14,6 +14,18 @@ pub struct VeniceClient {
     pub client: Client,
 }
 
+pub(crate) fn user_agent_value() -> Result<HeaderValue> {
+    let ua = format!("venice-cli-rs/{}", env!("CARGO_PKG_VERSION"));
+    HeaderValue::from_str(&ua).context("invalid user-agent")
+}
+
+pub(crate) fn base_client_builder() -> reqwest::ClientBuilder {
+    Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(120))
+        .connect_timeout(Duration::from_secs(10))
+}
+
 impl VeniceClient {
     /// Execute a request with retry logic
     pub async fn execute_with_retry(&self, request_builder: RequestBuilder) -> Result<Response> {
@@ -71,8 +83,7 @@ impl VeniceClient {
     }
     pub fn new(base_url: String, api_key: Option<String>) -> Result<Self> {
         let mut headers = HeaderMap::new();
-        let ua = format!("venice-cli-rs/{}", env!("CARGO_PKG_VERSION"));
-        headers.insert(USER_AGENT, HeaderValue::from_str(&ua)?);
+        headers.insert(USER_AGENT, user_agent_value()?);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
         if let Some(k) = api_key {
@@ -80,11 +91,8 @@ impl VeniceClient {
             headers.insert(AUTHORIZATION, HeaderValue::from_str(&v)?);
         }
 
-        let client = Client::builder()
-            .no_proxy()
+        let client = base_client_builder()
             .default_headers(headers)
-            .timeout(Duration::from_secs(120))
-            .connect_timeout(Duration::from_secs(10))
             .build()
             .context("failed to build http client")?;
 

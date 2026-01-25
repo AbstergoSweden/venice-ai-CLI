@@ -76,6 +76,21 @@ fn config_sets_and_clears_nested_keys() {
         .assert()
         .success();
 
+    let mut cmd = make_cmd(&config_dir, &data_dir);
+    cmd.args(["config", "set", "max_tool_loops", "7"])
+        .assert()
+        .success();
+
+    let mut cmd = make_cmd(&config_dir, &data_dir);
+    cmd.args(["config", "set", "tool_exec_timeout_secs", "45"])
+        .assert()
+        .success();
+
+    let mut cmd = make_cmd(&config_dir, &data_dir);
+    cmd.args(["config", "set", "tool_result_max_bytes", "4096"])
+        .assert()
+        .success();
+
     let cfg = read_config(&config_dir);
     let vp = cfg
         .get("venice_parameters")
@@ -106,6 +121,17 @@ fn config_sets_and_clears_nested_keys() {
         .collect();
     assert_eq!(allowed, vec!["example.com", "api.example.com"]);
 
+    let max_tool_loops = cfg.get("max_tool_loops").and_then(|v| v.as_integer());
+    assert_eq!(max_tool_loops, Some(7));
+    let timeout = cfg
+        .get("tool_exec_timeout_secs")
+        .and_then(|v| v.as_integer());
+    assert_eq!(timeout, Some(45));
+    let max_bytes = cfg
+        .get("tool_result_max_bytes")
+        .and_then(|v| v.as_integer());
+    assert_eq!(max_bytes, Some(4096));
+
     let mut cmd = make_cmd(&config_dir, &data_dir);
     cmd.args(["config", "clear", "allowed_exec"])
         .assert()
@@ -123,6 +149,21 @@ fn config_sets_and_clears_nested_keys() {
 
     let mut cmd = make_cmd(&config_dir, &data_dir);
     cmd.args(["config", "clear", "allow_exec_tools"])
+        .assert()
+        .success();
+
+    let mut cmd = make_cmd(&config_dir, &data_dir);
+    cmd.args(["config", "clear", "max_tool_loops"])
+        .assert()
+        .success();
+
+    let mut cmd = make_cmd(&config_dir, &data_dir);
+    cmd.args(["config", "clear", "tool_exec_timeout_secs"])
+        .assert()
+        .success();
+
+    let mut cmd = make_cmd(&config_dir, &data_dir);
+    cmd.args(["config", "clear", "tool_result_max_bytes"])
         .assert()
         .success();
 
@@ -152,4 +193,16 @@ fn config_sets_and_clears_nested_keys() {
         .map(|arr| arr.len())
         .unwrap_or(0);
     assert_eq!(allowed_len, 0);
+
+    assert_eq!(cfg.get("max_tool_loops").and_then(|v| v.as_integer()), Some(12));
+    assert_eq!(
+        cfg.get("tool_exec_timeout_secs")
+            .and_then(|v| v.as_integer()),
+        Some(30)
+    );
+    assert_eq!(
+        cfg.get("tool_result_max_bytes")
+            .and_then(|v| v.as_integer()),
+        Some(32 * 1024)
+    );
 }

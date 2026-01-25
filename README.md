@@ -75,16 +75,19 @@ venice repl --fresh
 
 - `/init`: Start a new conversation (new cache thread)
 - `/help`: Show available slash commands
-- `/settings`: Show current settings
+- `/settings [show|list|set|path]`: Inspect or update boolean settings
 - `/system_prompt Answer in short bullet points.`: Set system prompt for this session
 - `/system_prompt save`: Persist current system prompt to config
 - `/system_prompt clear`: Clear session prompt
 - `/character list`: List available characters
 - `/character use venice-mentor`: Set character
+- `/model list`: List available models
+- `/model use venice-uncensored`: Set default model
 - `/models refresh`: Fetch latest models
 - `/tools list`: List available tools
 - `/tools on|off`: Enable/disable tool loop
 - `/history list|show|export`: Inspect cached conversations (e.g., `/history show 9b3e7f1a-2f5c-4b7a-9d6f-3d9e7a8c2b1f`)
+- `/stats`: Show token and request stats
 - `/exit`: Quit
 
 ### Tools
@@ -135,9 +138,41 @@ Clear config keys:
 venice config clear system_prompt
 ```
 
+### Settings
+
+Settings are stored as JSON at `settings.json` next to your config file. All settings are boolean and can be updated via CLI.
+
+Show settings:
+
+```bash
+venice settings show
+```
+
+List settings keys:
+
+```bash
+venice settings list
+```
+
+Set a setting:
+
+```bash
+venice settings set tools.useRipgrep true
+```
+
+### Stats
+
+Show per-model usage and latency:
+
+```bash
+venice stats
+```
+
 ### Tool Policy (http_get allowlist)
 
 `http_get` is disabled unless you explicitly enable exec tools and allowlist hosts. Allowlist entries can be bare hosts (`example.com`), wildcard subdomains (`*.trusted.com`), or full URLs to enforce scheme/port/path. Requests to private/loopback/link-local IPs are blocked, and redirects are disabled.
+
+Tool loop limits are configurable via `max_tool_loops`, `tool_exec_timeout_secs`, and `tool_result_max_bytes`.
 
 Enable and allowlist:
 
@@ -173,6 +208,8 @@ Supported keys for `venice config set`:
 - `allowed_exec` (comma-separated list)
 - `prompt_cache_key` (string)
 - `max_tool_loops` (integer)
+- `tool_exec_timeout_secs` (integer)
+- `tool_result_max_bytes` (integer)
 
 ## Development
 

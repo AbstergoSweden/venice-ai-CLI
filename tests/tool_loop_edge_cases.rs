@@ -1,6 +1,6 @@
 use assert_cmd::prelude::*;
+use assert_cmd::Command;
 use predicates::prelude::*;
-use std::process::Command;
 
 #[test]
 fn tool_loop_exceeds_max_limit() -> Result<(), Box<dyn std::error::Error>> {
