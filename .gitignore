@@ -13,9 +13,9 @@
 .vscode/
 .idea/
 
-# --- Upstream artifacts (generated) ---
+# --- Upstream artifacts ---
 /docs/upstream/
 
-# --- Optional: repo-local dev state (only if you intentionally use it) ---
+# --- Repo-local dev state ---
 /.venice-cli/
 /cache.db
