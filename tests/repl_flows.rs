@@ -57,9 +57,25 @@ fn repl_persists_messages_to_cache() {
         .query_row("SELECT count(*) FROM conversations", [], |row| row.get(0))
         .unwrap();
 
-    assert!(
-        count >= 1,
-        "Expected at least 1 conversation in DB, found {}",
-        count
-    );
+    assert!(count >= 1, "Expected at least 1 conversation in DB, found {}", count);
+}
+
+#[test]
+fn repl_character_use_validation() {
+    let temp = tempdir().unwrap();
+    let config_dir = temp.path().join("config");
+    let data_dir = temp.path().join("data");
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_venice"));
+    cmd.env("VENICE_CONFIG_DIR", &config_dir)
+        .env("VENICE_DATA_DIR", &data_dir)
+        .env("VENICE_API_KEY", "dummy")
+        .arg("repl")
+        .write_stdin("/character use\n/exit\n");
+
+    cmd.assert()
+        .success()
+        .stdout(contains("Usage: /character use <slug>"));
 }

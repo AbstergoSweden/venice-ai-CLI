@@ -4,9 +4,9 @@
 
 **Project name:** VENICE CLI (Rust)  
 **Maintainer:** Faye Hakansdotter  
-**Contact:** 2-craze-headmen@icloud.com
+**Contact:** <2-craze-headmen@icloud.com>
 
-A **ship-ready** Rust CLI for **Venice.ai**: chat completions (streaming), **tools/function calling**, characters, and **local chat caching**, with automatic model syncing.
+A **ship-ready** Rust-based CLI for [Venice.ai](https://venice.ai).: chat completions (streaming), **tools/function calling**, characters, and **local chat caching**, with automatic model syncing.
 
 > Venice is OpenAI-compatible, with Venice-specific features under `venice_parameters` and support for tool calls/functions.  
 > The full API Swagger spec is published by Venice. See `docs/UPSTREAM.md` for update commands and provenance.

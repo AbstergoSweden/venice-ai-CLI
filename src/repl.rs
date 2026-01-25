@@ -67,10 +67,14 @@ pub async fn run_repl(
                             }
                         }
                         Slash::CharacterUse(slug) => {
-                            cfg.venice_parameters.character_slug = Some(slug);
-                            let paths = ConfigPaths::discover()?;
-                            cfg.save(&paths)?;
-                            println!("Character set.");
+                            if slug.trim().is_empty() {
+                                println!("Usage: /character use <slug>");
+                            } else {
+                                cfg.venice_parameters.character_slug = Some(slug);
+                                let paths = ConfigPaths::discover()?;
+                                cfg.save(&paths)?;
+                                println!("Character set.");
+                            }
                         }
                         Slash::CharacterClear => {
                             cfg.venice_parameters.character_slug = None;

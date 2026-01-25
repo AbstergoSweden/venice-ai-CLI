@@ -2,9 +2,9 @@
 
 ## Reporting a Vulnerability
 
-Please open a private report via GitHub Security Advisories if possible.
+Please report vulnerabilities to [security@venice.ai](mailto:security@venice.ai).
 If unavailable, open an issue with minimal details and request a secure channel.
-Security contact: 2-craze-headmen@icloud.com (Faye Hakansdotter).
+Security contact: <2-craze-headmen@icloud.com> (Faye Hakansdotter).
 
 ## Supported Versions
 

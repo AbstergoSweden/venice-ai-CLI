@@ -24,9 +24,13 @@ pub fn parse(line: &str) -> Slash {
         "/system_prompt" => Slash::SystemPrompt(parts.collect::<Vec<_>>().join(" ")),
         "/character" => match parts.next().unwrap_or("") {
             "list" => Slash::CharacterList,
-            "use" => match parts.next() {
-                Some(slug) => Slash::CharacterUse(slug.to_string()),
-                None => Slash::Unknown("/character use".to_string()),
+            "use" => {
+                let slug = parts.next().unwrap_or("").to_string();
+                if slug.is_empty() {
+                    Slash::CharacterUse("".to_string())
+                } else {
+                    Slash::CharacterUse(slug)
+                }
             },
             "clear" => Slash::CharacterClear,
             other => Slash::Unknown(format!("/character {other}")),
