@@ -1,0 +1,21 @@
+# --- Rust / Cargo ---
+/target/
+/**/target/
+**/*.rs.bk
+*.pdb
+
+# --- OS / Secrets ---
+.DS_Store
+.env
+.envrc
+
+# --- Editor ---
+.vscode/
+.idea/
+
+# --- Upstream artifacts (generated) ---
+/docs/upstream/
+
+# --- Optional: repo-local dev state (only if you intentionally use it) ---
+/.venice-cli/
+/cache.db
