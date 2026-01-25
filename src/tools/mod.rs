@@ -69,8 +69,19 @@ impl ToolRegistry {
             serde_json::from_str(&s).map_err(|e| anyhow!("invalid tools json: {e}"))?;
         // No handlers provided; file tools are "declare-only" unless they match built-ins.
         let mut reg = Self::builtins();
-        reg.specs.extend(specs);
+        reg.merge_specs(specs);
         Ok(reg)
+    }
+
+    pub fn merge_specs(&mut self, new_specs: Vec<ToolSpec>) {
+        let mut seen = std::collections::HashSet::new();
+        // We want new specs to override old ones.
+        // Strategy: Filter out any existing specs that have names present in new_specs, then extend.
+        for s in &new_specs {
+            seen.insert(s.function.name.clone());
+        }
+        self.specs.retain(|s| !seen.contains(&s.function.name));
+        self.specs.extend(new_specs);
     }
 
     pub fn specs(&self) -> Vec<ToolSpec> {
@@ -88,5 +99,48 @@ impl ToolRegistry {
         } else {
             Err(anyhow!("no tool handler registered for: {name}"))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::chat::ToolFunction;
+
+    #[test]
+    fn test_deduplication() {
+        let mut reg = ToolRegistry::builtins();
+        let initial_count = reg.specs.len();
+
+        // Create a duplicate spec for "calc"
+        let override_spec = ToolSpec {
+            tool_type: "function".to_string(),
+            function: ToolFunction {
+                name: "calc".to_string(),
+                description: Some("Overridden description".to_string()),
+                parameters: json!({}),
+            },
+        };
+
+        // Create a new tool spec
+        let new_spec = ToolSpec {
+            tool_type: "function".to_string(),
+            function: ToolFunction {
+                name: "new_tool".to_string(),
+                description: None,
+                parameters: json!({}),
+            },
+        };
+
+        reg.merge_specs(vec![override_spec.clone(), new_spec]);
+
+        // "calc" should not be duplicated, just replaced. "new_tool" should be added.
+        assert_eq!(reg.specs.len(), initial_count + 1);
+
+        let calc = reg.specs.iter().find(|s| s.function.name == "calc").unwrap();
+        assert_eq!(calc.function.description.as_deref(), Some("Overridden description"));
+
+        // Handler should still exist for calc (we didn't touch handlers)
+        assert!(reg.handlers.contains_key("calc"));
     }
 }
