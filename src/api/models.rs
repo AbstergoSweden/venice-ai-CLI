@@ -3,7 +3,38 @@ use crate::cache::Cache;
 use crate::config::Config;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Model {
+    pub id: String,
+    pub name: String,
+}
+
+pub async fn list_models(client: &VeniceClient, cache: &mut Cache, cfg: &Config) -> Result<Vec<Model>> {
+    if let Err(err) = models_refresh(client, cache, cfg, false).await {
+        eprintln!("models refresh failed: {err}; using cached data");
+    }
+    let (_, models) = cache.models_get()?;
+    let mut out = Vec::new();
+    
+    let arr = if let Some(a) = models.as_array() {
+        a
+    } else if let Some(a) = models.get("data").and_then(|v| v.as_array()) {
+        a
+    } else {
+        return Ok(vec![]);
+    };
+
+    for m in arr {
+        let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("-").to_string();
+        let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        out.push(Model { id, name });
+    }
+    Ok(out)
+}
+
 
 pub async fn models_refresh(
     client: &VeniceClient,

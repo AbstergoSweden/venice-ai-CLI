@@ -283,6 +283,7 @@ pub async fn run_repl(
                     trimmed,
                     false,
                     Some(&convo.to_string()),
+                    None::<fn(String)>,
                 )
                 .await?;
             }

@@ -1,0 +1,27 @@
+{
+  "name": "venice-ai-cli",
+  "version": "1.0.0",
+  "description": "![Banner](README_banner.png)",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AbstergoSweden/venice-ai-CLI.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/AbstergoSweden/venice-ai-CLI/issues"
+  },
+  "homepage": "https://github.com/AbstergoSweden/venice-ai-CLI#readme",
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.9.6"
+  }
+}

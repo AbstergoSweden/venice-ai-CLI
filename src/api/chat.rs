@@ -130,7 +130,7 @@ pub struct ToolCallFunction {
 
 /// Creates (or continues) a local conversation and runs a chat completion, optionally looping through tool calls.
 #[allow(clippy::too_many_arguments)]
-pub async fn chat_one_shot(
+pub async fn chat_one_shot<F>(
     client: &VeniceClient,
     cache: Option<&mut Cache>,
     cfg: &Config,
@@ -142,7 +142,11 @@ pub async fn chat_one_shot(
     user_message: &str,
     stream: bool,
     convo_id: Option<&str>,
-) -> Result<()> {
+    mut on_token: Option<F>,
+) -> Result<()>
+where
+    F: FnMut(String) + Send,
+{
     let convo = if let Some(id) = convo_id {
         Uuid::parse_str(id).map_err(|e| anyhow!("invalid convo id: {e}"))?
     } else {
@@ -215,7 +219,7 @@ pub async fn chat_one_shot(
         if stream {
             let started = Instant::now();
             // streaming: capture assistant output and tool calls.
-            let streamed = match stream_chat(client, req).await {
+            let streamed = match stream_chat(client, req, on_token.as_mut()).await {
                 Ok(s) => s,
                 Err(err) => {
                     if let Some(c) = cache.as_ref() {
@@ -369,6 +373,144 @@ pub async fn chat_one_shot(
     Ok(())
 }
 
+async fn stream_chat<F>(
+    client: &VeniceClient,
+    req: ChatRequest,
+    mut on_token: Option<&mut F>,
+) -> Result<StreamResult>
+where
+    F: FnMut(String) + Send,
+{
+    let url = client.url("/chat/completions");
+    let resp = client
+        .execute_with_retry(client.client.post(url).json(&req))
+        .await?
+        .error_for_status()?;
+
+    let mut stream = resp.bytes_stream();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut state = StreamState::default();
+    let mut done = false;
+
+    while let Some(item) = stream.next().await {
+        let b = item?;
+        buf.extend_from_slice(&b);
+        for event in drain_sse_events(&mut buf) {
+            let data = parse_sse_data(&event);
+            if data.is_empty() {
+                continue;
+            }
+            if data.trim() == "[DONE]" {
+                done = true;
+                break;
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(&data) {
+                ingest_stream_value(&mut state, &v, &mut on_token);
+            }
+        }
+        if done {
+            break;
+        }
+    }
+
+    println!();
+    let tool_calls = finalize_tool_calls(state.tool_calls);
+    Ok(StreamResult {
+        content: state.content,
+        tool_calls,
+        usage: state.usage,
+    })
+}
+
+fn ingest_stream_value<F>(state: &mut StreamState, v: &Value, on_token: &mut Option<&mut F>)
+where
+    F: FnMut(String) + Send,
+{
+    if let Some(content) = v
+        .pointer("/choices/0/delta/content")
+        .and_then(|x| x.as_str())
+    {
+        state.content.push_str(content);
+        print!("{content}");
+        if let Some(cb) = on_token {
+            cb(content.to_string());
+        }
+    } else if let Some(content) = v
+        .pointer("/choices/0/message/content")
+        .and_then(|x| x.as_str())
+    {
+        state.content.push_str(content);
+        print!("{content}");
+        if let Some(cb) = on_token {
+            cb(content.to_string());
+        }
+    }
+
+    if let Some(tool_calls) = v
+        .pointer("/choices/0/delta/tool_calls")
+        .and_then(|x| x.as_array())
+    {
+        for tc in tool_calls {
+            let index = tc.get("index").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+            while state.tool_calls.len() <= index {
+                state.tool_calls.push(StreamToolCall::default());
+            }
+            let entry = &mut state.tool_calls[index];
+            if let Some(id) = tc.get("id").and_then(|x| x.as_str()) {
+                entry.id = Some(id.to_string());
+            }
+            if let Some(tool_type) = tc.get("type").and_then(|x| x.as_str()) {
+                entry.tool_type = Some(tool_type.to_string());
+            }
+            if let Some(function) = tc.get("function") {
+                if let Some(name) = function.get("name").and_then(|x| x.as_str()) {
+                    entry.name = Some(name.to_string());
+                }
+                if let Some(arguments) = function.get("arguments").and_then(|x| x.as_str()) {
+                    entry.arguments.push_str(arguments);
+                }
+            }
+        }
+    } else if let Some(tool_calls) = v
+        .pointer("/choices/0/message/tool_calls")
+        .and_then(|x| x.as_array())
+    {
+        // Non-delta path, mirror the full message if provided.
+        state.tool_calls.clear();
+        for tc in tool_calls {
+            let entry = StreamToolCall {
+                id: tc.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                tool_type: tc
+                    .get("type")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string()),
+                name: tc
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string()),
+                arguments: tc
+                    .get("function")
+                    .and_then(|f| f.get("arguments"))
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_default(),
+            };
+            state.tool_calls.push(entry);
+        }
+    }
+
+    if let Some(usage_val) = v.get("usage") {
+        if let Ok(usage) = serde_json::from_value::<Usage>(usage_val.clone()) {
+            state.usage = Some(usage);
+        }
+    } else if let Some(usage_val) = v.pointer("/choices/0/usage") {
+        if let Ok(usage) = serde_json::from_value::<Usage>(usage_val.clone()) {
+            state.usage = Some(usage);
+        }
+    }
+}
+
 fn build_request(
     cfg: &Config,
     settings: &Settings,
@@ -483,48 +625,6 @@ struct StreamResult {
     usage: Option<Usage>,
 }
 
-async fn stream_chat(client: &VeniceClient, req: ChatRequest) -> Result<StreamResult> {
-    let url = client.url("/chat/completions");
-    let resp = client
-        .execute_with_retry(client.client.post(url).json(&req))
-        .await?
-        .error_for_status()?;
-
-    let mut stream = resp.bytes_stream();
-    let mut buf: Vec<u8> = Vec::new();
-    let mut state = StreamState::default();
-    let mut done = false;
-
-    while let Some(item) = stream.next().await {
-        let b = item?;
-        buf.extend_from_slice(&b);
-        for event in drain_sse_events(&mut buf) {
-            let data = parse_sse_data(&event);
-            if data.is_empty() {
-                continue;
-            }
-            if data.trim() == "[DONE]" {
-                done = true;
-                break;
-            }
-            if let Ok(v) = serde_json::from_str::<Value>(&data) {
-                ingest_stream_value(&mut state, &v);
-            }
-        }
-        if done {
-            break;
-        }
-    }
-
-    println!();
-    let tool_calls = finalize_tool_calls(state.tool_calls);
-    Ok(StreamResult {
-        content: state.content,
-        tool_calls,
-        usage: state.usage,
-    })
-}
-
 fn drain_sse_events(buf: &mut Vec<u8>) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     loop {
@@ -566,86 +666,6 @@ fn parse_sse_data(event: &[u8]) -> String {
         }
     }
     data_lines.join("\n")
-}
-
-fn ingest_stream_value(state: &mut StreamState, v: &Value) {
-    if let Some(content) = v
-        .pointer("/choices/0/delta/content")
-        .and_then(|x| x.as_str())
-    {
-        state.content.push_str(content);
-        print!("{content}");
-    } else if let Some(content) = v
-        .pointer("/choices/0/message/content")
-        .and_then(|x| x.as_str())
-    {
-        state.content.push_str(content);
-        print!("{content}");
-    }
-
-    if let Some(tool_calls) = v
-        .pointer("/choices/0/delta/tool_calls")
-        .and_then(|x| x.as_array())
-    {
-        for tc in tool_calls {
-            let index = tc.get("index").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
-            while state.tool_calls.len() <= index {
-                state.tool_calls.push(StreamToolCall::default());
-            }
-            let entry = &mut state.tool_calls[index];
-            if let Some(id) = tc.get("id").and_then(|x| x.as_str()) {
-                entry.id = Some(id.to_string());
-            }
-            if let Some(tool_type) = tc.get("type").and_then(|x| x.as_str()) {
-                entry.tool_type = Some(tool_type.to_string());
-            }
-            if let Some(function) = tc.get("function") {
-                if let Some(name) = function.get("name").and_then(|x| x.as_str()) {
-                    entry.name = Some(name.to_string());
-                }
-                if let Some(arguments) = function.get("arguments").and_then(|x| x.as_str()) {
-                    entry.arguments.push_str(arguments);
-                }
-            }
-        }
-    } else if let Some(tool_calls) = v
-        .pointer("/choices/0/message/tool_calls")
-        .and_then(|x| x.as_array())
-    {
-        // Non-delta path, mirror the full message if provided.
-        state.tool_calls.clear();
-        for tc in tool_calls {
-            let entry = StreamToolCall {
-                id: tc.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()),
-                tool_type: tc
-                    .get("type")
-                    .and_then(|x| x.as_str())
-                    .map(|s| s.to_string()),
-                name: tc
-                    .get("function")
-                    .and_then(|f| f.get("name"))
-                    .and_then(|x| x.as_str())
-                    .map(|s| s.to_string()),
-                arguments: tc
-                    .get("function")
-                    .and_then(|f| f.get("arguments"))
-                    .and_then(|x| x.as_str())
-                    .map(|s| s.to_string())
-                    .unwrap_or_default(),
-            };
-            state.tool_calls.push(entry);
-        }
-    }
-
-    if let Some(usage_val) = v.get("usage") {
-        if let Ok(usage) = serde_json::from_value::<Usage>(usage_val.clone()) {
-            state.usage = Some(usage);
-        }
-    } else if let Some(usage_val) = v.pointer("/choices/0/usage") {
-        if let Ok(usage) = serde_json::from_value::<Usage>(usage_val.clone()) {
-            state.usage = Some(usage);
-        }
-    }
 }
 
 fn finalize_tool_calls(stream_calls: Vec<StreamToolCall>) -> Vec<ToolCall> {

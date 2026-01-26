@@ -1,17 +1,6 @@
-mod api;
-mod cache;
-mod cli;
-mod config;
-mod history;
-mod repl;
-mod repl_helper;
-mod settings;
-mod slash;
-mod stats;
-mod tools;
-
 use anyhow::Result;
 use clap::Parser;
+use venice_ai_cli::cli;
 
 #[tokio::main]
 async fn main() -> Result<()> {

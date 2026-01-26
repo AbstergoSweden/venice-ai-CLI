@@ -33,5 +33,5 @@ This list reflects a fresh scan for bugs, pitfalls, and improvements across the 
 
 ## Future Improvements
 
-- [ ] Add `tracing` crate for structured logging and observability
-- [ ] Consider adding `--verbose` flag for debug output
+- [x] Add `tracing` crate for structured logging and observability
+- [x] Consider adding `--verbose` flag for debug output

@@ -63,6 +63,16 @@ Set `VENICE_API_KEY` in your environment (recommended) or set `api_key` in `~/.c
 - Config path: `~/.config/venice-cli/config.toml`
 - Cache DB: `~/.local/share/venice-cli/cache.db`
 
+## CLI Options
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--base-url <URL>` | | Override base URL (env: `VENICE_BASE_URL`) |
+| `--api-key <KEY>` | | API key (env: `VENICE_API_KEY`) |
+| `--tools <PATH>` | | Path to custom tools registry JSON |
+| `--no-cache` | | Disable local cache usage |
+| `--verbose` | `-v` | Enable debug output (sets `RUST_LOG=debug`) |
+
 ## Usage
 
 ### Quick Start

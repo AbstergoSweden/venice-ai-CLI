@@ -36,6 +36,10 @@ pub struct Args {
     #[arg(long)]
     pub no_cache: bool,
 
+    /// Enable verbose debug output (sets RUST_LOG=debug)
+    #[arg(long, short)]
+    pub verbose: bool,
+
     #[command(subcommand)]
     pub cmd: Command,
 }
@@ -161,6 +165,16 @@ pub enum SettingsCmd {
 }
 
 pub async fn run(args: Args) -> Result<()> {
+    // Initialize tracing subscriber based on verbose flag
+    use tracing_subscriber::{fmt, EnvFilter};
+    let filter = if args.verbose {
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("debug"))
+    } else {
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"))
+    };
+    fmt().with_env_filter(filter).init();
+    tracing::debug!("Verbose logging enabled");
+
     let paths = ConfigPaths::discover()?;
     let mut cfg = Config::load_or_create(&paths)?;
 
@@ -234,6 +248,7 @@ pub async fn run(args: Args) -> Result<()> {
                 &message,
                 stream,
                 convo.as_deref(),
+                None::<fn(String)>,
             )
             .await
         }

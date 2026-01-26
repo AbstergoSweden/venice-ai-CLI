@@ -27,7 +27,7 @@ Only the latest release receives security updates.
 ### Response Timeline
 
 | Action | Timeframe |
-|--------|-----------|
+| :--- | :--- |
 | Initial acknowledgment | 48 hours |
 | Severity assessment | 7 days |
 | Fix development | 30 days (critical), 90 days (other) |
@@ -44,6 +44,16 @@ When using Venice CLI:
 1. **Protect your API key**: Never commit your API key to version control.
 2. **Use environment variables**: Store sensitive configuration in environment variables.
 3. **Review tool permissions**: Be cautious when enabling tool execution in the REPL.
+
+## Tool Execution Policy
+
+This CLI supports tool calling. By default:
+
+- Only built-in, non-destructive tools are enabled (`time_now`, `calc`, `http_get`).
+- External command execution is **disabled**.
+- `http_get` is gated by the tool policy allowlist and will refuse to run unless explicitly enabled. It also blocks private/loopback/link-local IPs and does not follow redirects.
+
+If you enable exec tools, use a tight allowlist and treat tool inputs as untrusted data.
 
 ## Security Features
 

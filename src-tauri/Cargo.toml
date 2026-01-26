@@ -1,0 +1,30 @@
+[package]
+name = "venice-desktop"
+version = "0.1.0"
+description = "A privacy-first Venice AI Desktop App"
+authors = ["Venice AI"]
+license = "MIT"
+repository = ""
+edition = "2021"
+rust-version = "1.77.2"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "venice_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.0.0", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+tauri = { version = "2.0.0", features = [] }
+tauri-plugin-shell = "2.0.0"
+tauri-plugin-dialog = "2.0.0"
+venice-ai-CLI = { path = ".." }
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1.20.0", features = ["v4", "serde"] }
+

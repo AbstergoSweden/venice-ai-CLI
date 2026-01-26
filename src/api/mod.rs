@@ -59,9 +59,12 @@ impl VeniceClient {
                         Err(e) => {
                             if (e.is_connect() || e.is_timeout()) && attempt < MAX_RETRIES {
                                 let delay = BASE_DELAY_MS * (2_u64.pow(attempt as u32 - 1)); // Exponential backoff
-                                eprintln!(
-                                    "Request failed: {}, retrying in {}ms (attempt {}/{})",
-                                    e, delay, attempt, MAX_RETRIES
+                                tracing::warn!(
+                                    error = %e,
+                                    attempt,
+                                    max_retries = MAX_RETRIES,
+                                    delay_ms = delay,
+                                    "Request failed, retrying"
                                 );
                                 sleep(Duration::from_millis(delay)).await;
                                 continue;
