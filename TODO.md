@@ -4,7 +4,7 @@ This list reflects a fresh scan for bugs, pitfalls, and improvements across the 
 
 ## P0 — Security / correctness
 
-- [ ] Keep `.env` untracked and free of real secrets; ensure it only contains safe example values. (`.env`, `.gitignore`)
+- [x] Keep `.env` untracked and free of real secrets; ensure it only contains safe example values. (`.env`, `.gitignore`)
 
 ## P1 — Reliability / behavior
 
@@ -27,4 +27,11 @@ This list reflects a fresh scan for bugs, pitfalls, and improvements across the 
 
 ## P4 — Cleanup
 
-- [ ] Replace deprecated `assert_cmd::cargo::CommandCargoExt::cargo_bin` usage in tests. (`tests/tool_loop_edge_cases.rs`)
+- [x] Replace deprecated `assert_cmd::cargo::CommandCargoExt::cargo_bin` usage in tests. (`tests/tool_loop_edge_cases.rs`)
+
+---
+
+## Future Improvements
+
+- [ ] Add `tracing` crate for structured logging and observability
+- [ ] Consider adding `--verbose` flag for debug output
