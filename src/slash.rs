@@ -26,6 +26,21 @@ pub enum Slash {
     Unknown(String),
 }
 
+pub const ALL_COMMANDS: &[&str] = &[
+    "/help",
+    "/init",
+    "/exit",
+    "/quit",
+    "/settings",
+    "/system_prompt",
+    "/character",
+    "/model",
+    "/models",
+    "/tools",
+    "/history",
+    "/stats",
+];
+
 pub fn parse(line: &str) -> Slash {
     let s = line.trim();
     let mut parts = s.split_whitespace();

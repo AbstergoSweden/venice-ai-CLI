@@ -7,10 +7,14 @@ use crate::settings::Settings;
 use crate::slash::{self, Slash};
 use crate::stats;
 use crate::tools::{ToolRegistry, ToolRuntimePolicy};
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use rustyline::error::ReadlineError;
-use rustyline::DefaultEditor;
+use rustyline::Config as RustyConfig;
+use rustyline::CompletionType;
+use rustyline::Editor;
 use uuid::Uuid;
+
+use crate::repl_helper::VeniceHelper;
 
 pub async fn run_repl(
     client: &VeniceClient,
@@ -25,7 +29,13 @@ pub async fn run_repl(
     }
 
     let mut policy = ToolRuntimePolicy::from_config(cfg);
-    let mut editor = DefaultEditor::new()?;
+    
+    let r_config = RustyConfig::builder()
+        .completion_type(CompletionType::List)
+        .build();
+    let mut editor = Editor::with_config(r_config)?;
+    editor.set_helper(Some(VeniceHelper::default()));
+
     println!("Venice REPL. Type /exit to quit.");
     println!("Slash: /help /init /settings [show|list|set|path] /system_prompt <text>|save|clear /character list|use|set|clear /model list|use /models refresh /tools list|on|off /history list|show|export /stats");
 
@@ -50,7 +60,7 @@ pub async fn run_repl(
     loop {
         match editor.readline("venice> ") {
             Ok(line) => {
-                let trimmed: &str = line.trim();
+                let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
                 }
@@ -277,7 +287,7 @@ pub async fn run_repl(
                 .await?;
             }
             Err(ReadlineError::Interrupted) | Err(ReadlineError::Eof) => break,
-            Err(e) => return Err(anyhow!(e)),
+            Err(e) => return Err(anyhow::anyhow!(e)),
         }
     }
 
