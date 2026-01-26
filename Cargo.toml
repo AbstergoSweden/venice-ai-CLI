@@ -12,18 +12,18 @@ categories = ["command-line-utilities"]
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
-crossterm = "0.28"
-directories = "5"
+crossterm = "0.29"
+directories = "6"
 futures-util = "0.3"
 reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls", "multipart"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-thiserror = "1"
+thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
-toml = "0.8"
+toml = "0.9"
 uuid = { version = "1", features = ["v4", "serde"] }
-rustyline = "14"
+rustyline = "17"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 
