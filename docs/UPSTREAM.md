@@ -16,5 +16,12 @@ bash scripts/update_openapi.sh
 
 Outputs:
 
-- `docs/upstream/swagger.yaml`
 - `docs/upstream/fetched_at.txt`
+
+## API Reference
+
+- [API Spec](https://docs.venice.ai/api-reference/api-spec)
+- [Rate Limiting](https://docs.venice.ai/api-reference/rate-limiting)
+- [Error Codes](https://docs.venice.ai/api-reference/error-codes)
+- [Chat Completions](https://docs.venice.ai/api-reference/endpoint/chat/completions)
+- [List Models](https://docs.venice.ai/api-reference/endpoint/models/list)
