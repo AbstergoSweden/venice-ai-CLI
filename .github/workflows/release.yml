@@ -44,7 +44,9 @@ jobs:
 
       - name: Install cross
         if: matrix.use_cross
-        uses: taiki-e/setup-cross@v1
+        shell: bash
+        run: |
+          cargo install cross --locked || cargo install cross
 
       - name: Build (release, locked)
         if: runner.os != 'Windows'

@@ -11,9 +11,10 @@ assignees: ''
 What went wrong? Describe the user-visible issue and expected behavior.
 
 ## Steps to Reproduce
-1. 
-2. 
-3. 
+
+1.
+2.
+3.
 
 ## Expected Behavior
 
@@ -24,11 +25,13 @@ What should happen instead?
 What happened? Include error output, stack traces, or CLI messages.
 
 ## Environment
+
 - OS:
 - Venice CLI version (`venice --version`):
 - Venice API endpoint (if not default):
 - Additional env vars or config overrides:
 
 ## Notes
+
 - Attach the command you ran.
 - Include relevant logs or screenshots if helpful.
