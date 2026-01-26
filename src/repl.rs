@@ -34,7 +34,7 @@ pub async fn run_repl(
         .completion_type(CompletionType::List)
         .build();
     let mut editor = Editor::with_config(r_config)?;
-    editor.set_helper(Some(VeniceHelper::default()));
+    editor.set_helper(Some(VeniceHelper));
 
     println!("Venice REPL. Type /exit to quit.");
     println!("Slash: /help /init /settings [show|list|set|path] /system_prompt <text>|save|clear /character list|use|set|clear /model list|use /models refresh /tools list|on|off /history list|show|export /stats");

@@ -65,6 +65,7 @@ impl Helper for VeniceHelper {}
 mod tests {
     use super::*;
 
+    #[test]
     fn test_completion() {
         let _h = VeniceHelper;
         // Mock context not easily available, passing dummy
