@@ -199,8 +199,9 @@ impl Cache {
     }
 
     fn set_schema_version(&self, version: i32) -> Result<()> {
+        self.conn.execute("DELETE FROM schema_info", [])?;
         self.conn.execute(
-            "INSERT OR REPLACE INTO schema_info (version) VALUES (?)",
+            "INSERT INTO schema_info (version) VALUES (?)",
             [version],
         )?;
         Ok(())
@@ -213,12 +214,14 @@ impl Cache {
             add_column_if_missing(&tx, "conversations", "model TEXT")?;
             add_column_if_missing(&tx, "conversations", "parameters_json TEXT")?;
             add_column_if_missing(&tx, "conversations", "character_slug TEXT")?;
-            self.set_schema_version(2)?;
+            tx.execute("DELETE FROM schema_info", [])?;
+            tx.execute("INSERT INTO schema_info (version) VALUES (?)", [2])?;
         }
 
         if from_version < 3 {
             add_column_if_missing(&tx, "messages", "tool_calls_json TEXT")?;
-            self.set_schema_version(3)?;
+            tx.execute("DELETE FROM schema_info", [])?;
+            tx.execute("INSERT INTO schema_info (version) VALUES (?)", [3])?;
         }
 
         if from_version < 4 {
@@ -237,7 +240,8 @@ impl Cache {
                 )",
                 [],
             )?;
-            self.set_schema_version(4)?;
+            tx.execute("DELETE FROM schema_info", [])?;
+            tx.execute("INSERT INTO schema_info (version) VALUES (?)", [4])?;
         }
 
         tx.commit()?;
@@ -252,10 +256,12 @@ impl Cache {
         {
             version = 2;
         }
-        if has_column(&self.conn, "messages", "tool_calls_json")? {
+
+        if version >= 2 && has_column(&self.conn, "messages", "tool_calls_json")? {
             version = 3;
         }
-        if has_table(&self.conn, "model_stats")? {
+
+        if version >= 3 && has_table(&self.conn, "model_stats")? {
             version = 4;
         }
         Ok(version)
@@ -612,5 +618,99 @@ fn str_to_role(s: &str) -> Role {
         "tool" => Role::Tool,
         "assistant" => Role::Assistant,
         _ => Role::User,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+    use crate::config::ConfigPaths;
+
+    #[test]
+    fn test_schema_migration_v1_to_v4() -> Result<()> {
+        let tmp_dir = tempdir()?;
+        let db_path = tmp_dir.path().join("cache.db");
+        
+        let paths = ConfigPaths {
+            config_file: tmp_dir.path().join("config.toml"),
+            data_dir: tmp_dir.path().to_path_buf(),
+        };
+
+        // 1. Manually create a "v1" database (conversations without model column)
+        {
+            let conn = Connection::open(&db_path)?;
+            
+            // Create v1 tables
+            conn.execute(
+                "CREATE TABLE conversations (
+                  id TEXT PRIMARY KEY,
+                  title TEXT NOT NULL,
+                  created_at TEXT NOT NULL
+                )",
+                [],
+            )?;
+            
+            conn.execute(
+                 "CREATE TABLE messages (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  conversation_id TEXT NOT NULL,
+                  role TEXT NOT NULL,
+                  content_json TEXT,
+                  name TEXT,
+                  tool_call_id TEXT,
+                  created_at TEXT NOT NULL,
+                  FOREIGN KEY(conversation_id) REFERENCES conversations(id)
+                )",
+                [],
+            )?;
+        }
+
+        // 2. Open Cache - this triggers ensure_schema -> maybe_migrate_schema
+        // This will:
+        // - Create schema_info (empty)
+        // - Create model_stats (empty)
+        // - Run detect_schema_version
+        // - Should detect v1 (because conversations.model is missing)
+        // - Run migrations v1 -> v4
+        let cache = Cache::open(&paths)?;
+
+        // 3. Verify columns exist
+        let mut stmt = cache.conn.prepare("PRAGMA table_info(conversations)")?;
+        let rows = stmt.query_map([], |row| {
+            let name: String = row.get(1)?;
+            Ok(name)
+        })?;
+        
+        let cols: Vec<String> = rows.collect::<Result<_, _>>()?;
+        assert!(cols.contains(&"model".to_string()), "conversations.model missing");
+        assert!(cols.contains(&"parameters_json".to_string()), "conversations.parameters_json missing");
+        
+        // Verify messages columns
+        let mut stmt = cache.conn.prepare("PRAGMA table_info(messages)")?;
+        let rows = stmt.query_map([], |row| {
+             let name: String = row.get(1)?;
+             Ok(name)
+        })?;
+         let cols: Vec<String> = rows.collect::<Result<_, _>>()?;
+         assert!(cols.contains(&"tool_calls_json".to_string()), "messages.tool_calls_json missing");
+
+        // Verify model_stats exists
+        let exists: i64 = cache.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_stats')",
+            [],
+            |r| r.get(0)
+        )?;
+        assert_eq!(exists, 1, "model_stats table missing");
+        
+        // Verify version is now 4
+        let version: i32 = cache.conn.query_row(
+            "SELECT version FROM schema_info",
+            [],
+            |r| r.get(0)
+        )?;
+        assert_eq!(version, 4, "schema version should be 4");
+
+        Ok(())
     }
 }
