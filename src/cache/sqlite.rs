@@ -2,6 +2,7 @@ use crate::api::chat::{Message, Role, Usage};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
+use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -45,7 +46,7 @@ fn has_table(conn: &Connection, table: &str) -> Result<bool> {
     Ok(exists == 1)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ConversationSummary {
     pub id: String,
     pub title: String,
@@ -55,7 +56,7 @@ pub struct ConversationSummary {
     pub message_count: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ConversationRecord {
     pub id: String,
     pub title: String,

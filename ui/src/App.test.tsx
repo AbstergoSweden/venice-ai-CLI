@@ -22,6 +22,23 @@ describe('App', () => {
             if (cmd === 'get_models') {
                 return Promise.resolve([{ id: 'llama-3.3-70b', name: 'Llama 3.3 70B' }]);
             }
+            if (cmd === 'list_conversations') {
+                return Promise.resolve([]);
+            }
+            if (cmd === 'get_chat_history') {
+                return Promise.resolve([]);
+            }
+            if (cmd === 'get_config') {
+                return Promise.resolve({
+                    base_url: 'https://api.venice.ai/api/v1',
+                    api_key: 'sk-mock',
+                    default_model: 'llama-3.3-70b',
+                    system_prompt: null
+                });
+            }
+            if (cmd === 'save_config') {
+                return Promise.resolve();
+            }
             return Promise.resolve(null);
         });
 

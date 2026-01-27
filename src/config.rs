@@ -14,6 +14,8 @@ impl ConfigPaths {
     pub fn discover() -> Result<Self> {
         let config_override = std::env::var("VENICE_CONFIG_DIR").ok().map(PathBuf::from);
         let data_override = std::env::var("VENICE_DATA_DIR").ok().map(PathBuf::from);
+        
+        // Only skip ProjectDirs lookup if BOTH overrides are set
         let proj = if config_override.is_some() && data_override.is_some() {
             None
         } else {
@@ -23,18 +25,23 @@ impl ConfigPaths {
             )
         };
 
-        let config_dir = config_override.unwrap_or_else(|| {
-            proj.as_ref()
-                .expect("config override missing project dirs")
+        let config_dir = match config_override {
+            Some(dir) => dir,
+            None => proj
+                .as_ref()
+                .context("VENICE_CONFIG_DIR not set and failed to resolve system config dir")?
                 .config_dir()
-                .to_path_buf()
-        });
-        let data_dir = data_override.unwrap_or_else(|| {
-            proj.as_ref()
-                .expect("data override missing project dirs")
+                .to_path_buf(),
+        };
+        
+        let data_dir = match data_override {
+            Some(dir) => dir,
+            None => proj
+                .as_ref()
+                .context("VENICE_DATA_DIR not set and failed to resolve system data dir")?
                 .data_local_dir()
-                .to_path_buf()
-        });
+                .to_path_buf(),
+        };
 
         fs::create_dir_all(&config_dir)?;
         fs::create_dir_all(&data_dir)?;

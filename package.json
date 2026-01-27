@@ -8,7 +8,11 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "cargo test && npm run test --prefix ui",
+    "lint": "cargo clippy && npm run lint --prefix ui",
+    "dev": "cargo tauri dev",
+    "build": "cargo tauri build",
+    "preflight": "npm run lint && npm run test && npm run build"
   },
   "repository": {
     "type": "git",

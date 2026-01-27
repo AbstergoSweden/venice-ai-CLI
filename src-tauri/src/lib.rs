@@ -71,12 +71,71 @@ async fn start_chat_stream(
     Ok(conversation_id)
 }
 
+#[tauri::command]
+async fn get_chat_history(convo_id: String) -> Result<Vec<venice_ai_cli::api::chat::Message>, String> {
+    let paths = ConfigPaths::discover().map_err(|e| e.to_string())?;
+    // let cfg = Config::load_or_create(&paths).map_err(|e| e.to_string())?; // Not used currently
+    let mut cache = Cache::open(&paths).map_err(|e| e.to_string())?;
+    
+    let uuid = uuid::Uuid::parse_str(&convo_id).map_err(|e| e.to_string())?;
+    let messages = cache.convo_messages(uuid).map_err(|e| e.to_string())?;
+    Ok(messages)
+}
+
+#[tauri::command]
+async fn list_conversations() -> Result<Vec<venice_ai_cli::cache::sqlite::ConversationSummary>, String> {
+    let paths = ConfigPaths::discover().map_err(|e| e.to_string())?;
+    let mut cache = Cache::open(&paths).map_err(|e| e.to_string())?;
+    let summaries = cache.convo_list().map_err(|e| e.to_string())?;
+    Ok(summaries)
+}
+
+#[tauri::command]
+async fn get_config() -> Result<Config, String> {
+    let paths = ConfigPaths::discover().map_err(|e| e.to_string())?;
+    let mut cfg = Config::load_or_create(&paths).map_err(|e| e.to_string())?;
+    // Redact key for UI
+    if let Some(ref mut key) = cfg.api_key {
+        *key = "sk-****".to_string();
+    }
+    Ok(cfg)
+}
+
+#[tauri::command]
+async fn save_config(api_key: Option<String>, system_prompt: Option<String>) -> Result<(), String> {
+    let paths = ConfigPaths::discover().map_err(|e| e.to_string())?;
+    let mut cfg = Config::load_or_create(&paths).map_err(|e| e.to_string())?;
+    
+    if let Some(key) = api_key {
+        if !key.trim().is_empty() && key != "sk-****" {
+            cfg.api_key = Some(key.trim().to_string());
+        } else if key.trim().is_empty() {
+            cfg.api_key = None;
+        }
+    }
+    
+    if let Some(prompt) = system_prompt {
+        cfg.system_prompt = if prompt.trim().is_empty() { None } else { Some(prompt) };
+    }
+    
+    cfg.save(&paths).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![greet, get_models, start_chat_stream])
+        .invoke_handler(tauri::generate_handler![
+            greet, 
+            get_models, 
+            start_chat_stream, 
+            get_chat_history, 
+            list_conversations,
+            get_config,
+            save_config
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

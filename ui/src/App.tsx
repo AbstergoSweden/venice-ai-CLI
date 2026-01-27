@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { Plus, X, ChevronDown } from 'lucide-react';
+import { Plus, X, ChevronDown, Settings } from 'lucide-react';
+import { MarkdownRenderer } from './components/MarkdownRenderer';
+import { SettingsModal } from './components/SettingsModal';
 
 interface Model {
   id: string;
@@ -27,18 +29,85 @@ function App() {
   ]);
   const [activeSessionId, setActiveSessionId] = useState('1');
   const [input, setInput] = useState('');
+  const [isStreaming, setIsStreaming] = useState(false);
   const [models, setModels] = useState<Model[]>([]);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
-  const [isStreaming, setIsStreaming] = useState(false);
   const [showModelDropdown, setShowModelDropdown] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+
   const terminalRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const activeSession = sessions.find(s => s.id === activeSessionId) || sessions[0];
 
-  useEffect(() => {
-    fetchModels();
+  function getTimestamp(): string {
+    const now = new Date();
+    return now.toLocaleTimeString('en-US', { hour12: false });
+  }
+
+  interface ConversationSummary {
+    id: string;
+    title: string;
+    created_at: string;
+    model: string | null;
+    message_count: number;
+  }
+
+  interface BackendMessage {
+    role: 'user' | 'assistant' | 'system';
+    content: string | object | null;
+  }
+
+  // Fetch models and history
+  const fetchData = useCallback(async () => {
+    try {
+      // Load Models
+      const modelRes = await invoke<Model[]>('get_models');
+      setModels(modelRes);
+      if (modelRes.length > 0) {
+        setSelectedModel(prev => prev ?? modelRes[0].id);
+      }
+
+      // Load History
+      const conversations = await invoke<ConversationSummary[]>('list_conversations');
+
+      if (conversations.length > 0) {
+        const recent = conversations[0];
+        const messages = await invoke<BackendMessage[]>('get_chat_history', { convoId: recent.id });
+
+        const mappedMessages: Message[] = messages.map(m => ({
+          role: m.role,
+          content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content || ''),
+        }));
+
+        setSessions([{
+          id: '1',
+          name: recent.title || 'History',
+          messages: mappedMessages,
+          convoId: recent.id
+        }]);
+        setActiveSessionId('1');
+      }
+    } catch (e) {
+      console.error('Failed to init:', e);
+      setError(`Failed to init: ${e}`);
+    }
   }, []);
+
+  // Initial load
+  // Initial load
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    fetchData();
+  }, [fetchData]);
+
+  useEffect(() => {
+    if (error) {
+      const timer = setTimeout(() => setError(null), 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [error]);
 
   useEffect(() => {
     if (terminalRef.current) {
@@ -47,46 +116,53 @@ function App() {
   }, [activeSession?.messages]);
 
   useEffect(() => {
+    const buffer = { text: '' };
+    let frameId: number | null = null;
+    let lastFlushTime = 0;
+
+    const flush = () => {
+      if (buffer.text) {
+        setSessions(prev => prev.map(session => {
+          if (session.id !== activeSessionId) return session;
+          const msgs = [...session.messages];
+          const last = msgs[msgs.length - 1];
+          if (last && last.role === 'assistant') {
+            msgs[msgs.length - 1] = { ...last, content: last.content + buffer.text };
+          } else {
+            msgs.push({ role: 'assistant', content: buffer.text, timestamp: getTimestamp() });
+          }
+          return { ...session, messages: msgs };
+        }));
+        buffer.text = '';
+        lastFlushTime = performance.now();
+      }
+      frameId = null;
+    };
+
     const unlistenToken = listen<string>('chat-token', (event) => {
-      setSessions(prev => prev.map(session => {
-        if (session.id !== activeSessionId) return session;
-        const msgs = [...session.messages];
-        const last = msgs[msgs.length - 1];
-        if (last && last.role === 'assistant') {
-          msgs[msgs.length - 1] = { ...last, content: last.content + event.payload };
+      buffer.text += event.payload;
+      const now = performance.now();
+      if (!frameId) {
+        if (now - lastFlushTime > 16) {
+          flush();
         } else {
-          msgs.push({ role: 'assistant', content: event.payload, timestamp: getTimestamp() });
+          frameId = requestAnimationFrame(flush);
         }
-        return { ...session, messages: msgs };
-      }));
+      }
     });
 
     const unlistenDone = listen<void>('chat-done', () => {
+      if (frameId) cancelAnimationFrame(frameId);
+      flush(); // Flush remaining
       setIsStreaming(false);
     });
 
     return () => {
       unlistenToken.then(f => f());
       unlistenDone.then(f => f());
+      if (frameId) cancelAnimationFrame(frameId);
     };
   }, [activeSessionId]);
-
-  function getTimestamp(): string {
-    const now = new Date();
-    return now.toLocaleTimeString('en-US', { hour12: false });
-  }
-
-  async function fetchModels() {
-    try {
-      const res = await invoke<Model[]>('get_models');
-      setModels(res);
-      if (res.length > 0 && !selectedModel) {
-        setSelectedModel(res[0].id);
-      }
-    } catch (e) {
-      console.error('Failed to fetch models:', e);
-    }
-  }
 
   const addSession = useCallback(() => {
     const newId = String(Date.now());
@@ -149,11 +225,13 @@ function App() {
     } catch (err) {
       console.error(err);
       setIsStreaming(false);
+      const errorMsg = `Error: ${err}`;
+      setError(errorMsg);
       setSessions(prev => prev.map(session => {
         if (session.id !== activeSessionId) return session;
         return {
           ...session,
-          messages: [...session.messages, { role: 'system', content: `Error: ${err}`, timestamp: getTimestamp() }]
+          messages: [...session.messages, { role: 'system', content: errorMsg, timestamp: getTimestamp() }]
         };
       }));
     }
@@ -165,6 +243,15 @@ function App() {
 
   return (
     <div className="flex flex-col h-screen bg-[#1c1c1c] font-mono text-sm select-none" onClick={focusInput}>
+      {/* Error Toast */}
+      {error && (
+        <div className="absolute top-12 left-1/2 transform -translate-x-1/2 bg-red-900/90 text-red-200 px-4 py-2 rounded-md border border-red-700 shadow-lg z-50 animate-in fade-in slide-in-from-top-2">
+          <span className="font-bold mr-2">[ERROR]</span>
+          {error}
+          <button onClick={() => setError(null)} className="ml-4 hover:text-white">x</button>
+        </div>
+      )}
+
       {/* Title Bar with Tabs */}
       <div className="flex items-center bg-[#2d2d2d] border-b border-[#3d3d3d]" data-tauri-drag-region>
         {/* Traffic Lights Spacer (for macOS) */}
@@ -177,8 +264,8 @@ function App() {
               key={session.id}
               onClick={() => setActiveSessionId(session.id)}
               className={`group flex items-center gap-2 px-4 py-2 text-xs transition-colors ${session.id === activeSessionId
-                  ? 'bg-[#1c1c1c] text-white border-t border-l border-r border-[#3d3d3d] rounded-t-md -mb-px'
-                  : 'text-gray-400 hover:text-gray-200 hover:bg-[#252525]'
+                ? 'bg-[#1c1c1c] text-white border-t border-l border-r border-[#3d3d3d] rounded-t-md -mb-px'
+                : 'text-gray-400 hover:text-gray-200 hover:bg-[#252525]'
                 }`}
             >
               <span>{session.name}</span>
@@ -227,6 +314,14 @@ function App() {
             </div>
           )}
         </div>
+        {/* Settings Button */}
+        <button
+          onClick={() => setShowSettings(true)}
+          className="p-2 text-gray-400 hover:text-gray-200 bg-[#252525] rounded border border-[#3d3d3d] transition-colors mr-4"
+          title="Settings"
+        >
+          <Settings size={14} />
+        </button>
       </div>
 
       {/* Terminal Output Area */}
@@ -246,20 +341,25 @@ function App() {
             <div key={idx} className="mb-3">
               {msg.role === 'user' ? (
                 <div className="flex gap-2">
-                  <span className="text-green-400 font-bold shrink-0">&gt;</span>
-                  <span className="text-green-300">{msg.content}</span>
+                  <span className="text-green-500 font-bold shrink-0">{'>'}</span>
+                  <span className="text-gray-200 whitespace-pre-wrap">{msg.content}</span>
                 </div>
               ) : msg.role === 'system' ? (
                 <div className="text-red-400">
-                  <span className="font-bold">[error]</span> {msg.content}
+                  <span className="font-bold mr-2 text-xs">[SYSTEM]</span>
+                  {msg.content}
                 </div>
               ) : (
-                <div className="text-gray-200 whitespace-pre-wrap pl-4 border-l-2 border-[#3d3d3d]">
-                  {msg.content}
-                  {isStreaming && idx === activeSession.messages.length - 1 && (
-                    <span className="inline-block w-2 h-4 bg-green-400 ml-0.5 animate-pulse" />
-                  )}
+                <div className="flex gap-2 text-gray-300">
+                  <span className="text-blue-500 font-bold shrink-0">AI</span>
+                  <div className="flex-1 min-w-0">
+                    <MarkdownRenderer content={msg.content} />
+                    {msg.timestamp && <span className="text-xs text-gray-600 block mt-1">{msg.timestamp}</span>}
+                  </div>
                 </div>
+              )}
+              {isStreaming && idx === activeSession.messages.length - 1 && msg.role === 'assistant' && (
+                <span className="inline-block w-2 h-4 bg-green-400 ml-0.5 animate-pulse" />
               )}
             </div>
           ))
@@ -267,25 +367,34 @@ function App() {
       </div>
 
       {/* Input Area */}
-      <div className="border-t border-[#3d3d3d] bg-[#252525] p-3">
-        <form onSubmit={handleSend} className="flex items-center gap-2">
-          <span className="text-green-400 font-bold">&gt;</span>
+      <div className="p-4 bg-[#2d2d2d] border-t border-[#3d3d3d]">
+        <div className="flex gap-2 items-center">
+          <span className="text-green-500 font-bold">{'>'}</span>
           <input
             ref={inputRef}
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            disabled={isStreaming}
-            placeholder={isStreaming ? 'Waiting for response...' : 'Enter command...'}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                handleSend(e); // Changed from handleSubmit to handleSend to match original function name
+              }
+            }}
+            placeholder="Enter command..."
+            className="flex-1 bg-transparent text-gray-100 focus:outline-none placeholder-gray-500"
             autoFocus
-            className="flex-1 bg-transparent text-gray-100 placeholder-gray-600 outline-none caret-green-400 disabled:opacity-50"
-            style={{ fontFamily: '"SF Mono", "Menlo", "Monaco", "Courier New", monospace' }}
           />
           {isStreaming && (
             <span className="text-gray-500 text-xs animate-pulse">streaming...</span>
           )}
-        </form>
+        </div>
       </div>
+
+      <SettingsModal
+        isOpen={showSettings}
+        onClose={() => setShowSettings(false)}
+        onConfigUpdate={fetchData}
+      />
     </div>
   );
 }
